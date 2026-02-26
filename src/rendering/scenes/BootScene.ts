@@ -77,22 +77,36 @@ export class BootScene extends Phaser.Scene {
     const size = 32;
     const gfx = this.add.graphics();
 
-    // Flame body — orange/red gradient effect via layered triangles
-    // Base glow (wide, yellow-orange)
-    gfx.fillStyle(0xff8800, 0.9);
-    gfx.fillTriangle(size / 2, 4, 4, size - 4, size - 4, size - 4);
+    // Organic multi-tongue flame shape using overlapping ellipses
+    const cx = size / 2;
 
-    // Mid flame (narrower, red)
-    gfx.fillStyle(0xff3300, 1);
-    gfx.fillTriangle(size / 2, 2, 8, size - 6, size - 8, size - 6);
+    // Base glow — wide ellipse at bottom, dark orange
+    gfx.fillStyle(0xcc4400, 0.7);
+    gfx.fillEllipse(cx, size - 8, 22, 14);
 
-    // Tip (bright yellow)
-    gfx.fillStyle(0xffee00, 1);
-    gfx.fillTriangle(size / 2, 4, 11, 20, size - 11, 20);
+    // Left flame tongue — tall narrow, offset left, orange-red
+    gfx.fillStyle(0xff3300, 0.9);
+    gfx.fillEllipse(cx - 5, size - 16, 8, 20);
 
-    // Inner glow (white hot core)
+    // Right flame tongue — medium height, offset right, red-orange
+    gfx.fillStyle(0xff4400, 0.85);
+    gfx.fillEllipse(cx + 4, size - 14, 7, 16);
+
+    // Center flame tongue — tallest, bright orange-yellow
+    gfx.fillStyle(0xff8800, 1);
+    gfx.fillEllipse(cx, size - 18, 10, 24);
+
+    // Inner core — bright white-hot at base center
+    gfx.fillStyle(0xffdd44, 0.9);
+    gfx.fillEllipse(cx, size - 8, 8, 8);
     gfx.fillStyle(0xffffff, 0.6);
-    gfx.fillTriangle(size / 2, 8, 13, 22, size - 13, 22);
+    gfx.fillEllipse(cx, size - 7, 4, 5);
+
+    // Tip accents — small yellow circles at top of each tongue
+    gfx.fillStyle(0xffee00, 0.8);
+    gfx.fillCircle(cx - 4, 5, 2);
+    gfx.fillCircle(cx + 1, 3, 2);
+    gfx.fillCircle(cx + 5, 7, 1.5);
 
     gfx.generateTexture('cyber_fire', size, size);
     gfx.destroy();

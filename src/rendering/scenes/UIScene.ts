@@ -8,6 +8,7 @@ import { ReportOverlay } from '../ui/ReportOverlay';
 import { ExerciseOverlay } from '../ui/ExerciseOverlay';
 import { ExerciseStartPanel } from '../ui/ExerciseStartPanel';
 import { GAME_WIDTH, GAME_HEIGHT, UI_BAR_HEIGHT, PANEL_WIDTH, GRAPH_HEIGHT } from '../../config/GameConfig';
+import { CyberWipeEffect } from '../effects/CyberWipeEffect';
 
 export class UIScene extends Phaser.Scene {
   private clockDisplay!: ClockDisplay;
@@ -25,7 +26,6 @@ export class UIScene extends Phaser.Scene {
   private barBg!: Phaser.GameObjects.Rectangle;
   private statsUpdateCounter = 0;
   private lastSelectedId: string | null | undefined = undefined;
-  private lastReportCount = 0;
 
   constructor() {
     super({ key: 'UIScene' });
@@ -109,6 +109,22 @@ export class UIScene extends Phaser.Scene {
       sim.connectBroker('ws://localhost:3001').catch(() => {
         // Broker not running — normal for standalone use
       });
+
+      // Cyber threat wipe effects
+      sim.eventBus.on('cyber:activated', () => {
+        new CyberWipeEffect(this, 'red').play();
+      });
+      sim.eventBus.on('cyber:resolved', () => {
+        new CyberWipeEffect(this, 'blue').play();
+      });
+
+      // Show exercise summary report when exercise completes
+      sim.eventBus.on('afteraction:exercise_report_ready', () => {
+        const summary = sim.getLatestExerciseSummary();
+        if (summary && !this.reportOverlay.isVisible()) {
+          this.reportOverlay.showExerciseSummary(summary);
+        }
+      });
     }
   }
 
@@ -117,16 +133,6 @@ export class UIScene extends Phaser.Scene {
     if (!sim) return;
 
     this.clockDisplay.update(sim);
-
-    // Check for new after-action reports
-    const reportCount = sim.afterActionCollector.reportCount;
-    if (reportCount > this.lastReportCount) {
-      this.lastReportCount = reportCount;
-      const report = sim.getLatestAfterActionReport();
-      if (report && !this.reportOverlay.isVisible()) {
-        this.reportOverlay.show(report);
-      }
-    }
 
     // Check for exercise start panel request from SidePanel
     if (this.registry.get('showExercisePanel')) {
