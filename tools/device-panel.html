@@ -1,0 +1,1050 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Device Simulator Panel</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: 'Courier New', Courier, monospace;
+      background: #0d0f14;
+      color: #c8d0e0;
+      min-height: 100vh;
+      padding: 16px;
+      font-size: 13px;
+    }
+
+    h1 {
+      font-size: 15px;
+      letter-spacing: 2px;
+      color: #44ddff;
+      text-transform: uppercase;
+      margin-bottom: 12px;
+      border-bottom: 1px solid #1e2535;
+      padding-bottom: 10px;
+    }
+
+    .panel {
+      background: #12151e;
+      border: 1px solid #1e2535;
+      border-radius: 4px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+    }
+
+    .panel-title {
+      font-size: 11px;
+      letter-spacing: 1.5px;
+      color: #6b7a99;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+
+    /* Tab bar */
+    .tab-bar {
+      display: flex;
+      gap: 4px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .tab-btn {
+      padding: 6px 14px;
+      font-size: 12px;
+      font-family: inherit;
+      border-radius: 3px 3px 0 0;
+      background: #12151e;
+      border: 1px solid #1e2535;
+      border-bottom: none;
+      color: #6b7a99;
+      cursor: pointer;
+      transition: background 0.15s, color 0.15s;
+      position: relative;
+    }
+
+    .tab-btn:hover { color: #c8d0e0; background: #1a2035; }
+
+    .tab-btn.active {
+      color: #44ddff;
+      background: #12151e;
+      border-color: #44ddff;
+      border-bottom: 1px solid #12151e;
+      margin-bottom: -1px;
+      z-index: 1;
+    }
+
+    .tab-btn .tab-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      display: inline-block;
+      margin-left: 6px;
+      vertical-align: middle;
+      background: transparent;
+    }
+
+    .tab-btn .tab-dot.live {
+      background: #44ff88;
+      box-shadow: 0 0 4px #44ff88;
+    }
+
+    /* Connection row */
+    .conn-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 8px;
+    }
+
+    .conn-row label {
+      color: #6b7a99;
+      width: 78px;
+      flex-shrink: 0;
+      font-size: 12px;
+    }
+
+    input[type="text"] {
+      background: #0d0f14;
+      border: 1px solid #2a3350;
+      color: #c8d0e0;
+      padding: 4px 8px;
+      border-radius: 3px;
+      font-family: inherit;
+      font-size: 12px;
+      flex: 1;
+    }
+
+    input[type="text"]:focus { outline: none; border-color: #44ddff; }
+
+    button {
+      background: #1a2035;
+      border: 1px solid #2a3350;
+      color: #c8d0e0;
+      padding: 4px 12px;
+      border-radius: 3px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    button:hover:not(:disabled) {
+      background: #1e2840;
+      border-color: #44ddff;
+      color: #44ddff;
+    }
+
+    button:disabled { opacity: 0.4; cursor: default; }
+
+    .status-line {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      margin-top: 4px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #444;
+      flex-shrink: 0;
+    }
+
+    .dot.connected    { background: #44ff88; box-shadow: 0 0 6px #44ff88; }
+    .dot.connecting   { background: #ffdd44; box-shadow: 0 0 6px #ffdd44; }
+    .dot.disconnected { background: #ff4455; }
+
+    /* State buttons */
+    .state-buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    .state-btn {
+      padding: 6px 16px;
+      font-size: 12px;
+      border-radius: 3px;
+      background: #1a2035;
+      border: 1px solid #2a3350;
+      color: #8090b0;
+    }
+
+    .state-btn.active       { border-color: #44ddff; color: #44ddff; background: #0d1a22; }
+    .state-btn.active-red   { border-color: #ff4455; color: #ff4455; background: #1a0d10; }
+    .state-btn.active-yellow{ border-color: #ffdd44; color: #ffdd44; background: #1a180d; }
+
+    /* Form rows */
+    .form-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .form-row label {
+      color: #6b7a99;
+      width: 120px;
+      flex-shrink: 0;
+      font-size: 12px;
+    }
+
+    select {
+      background: #0d0f14;
+      border: 1px solid #2a3350;
+      color: #c8d0e0;
+      padding: 4px 8px;
+      border-radius: 3px;
+      font-family: inherit;
+      font-size: 12px;
+      cursor: pointer;
+    }
+
+    select:focus { outline: none; border-color: #44ddff; }
+
+    /* Sliders */
+    .slider-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .slider-row label {
+      color: #6b7a99;
+      width: 120px;
+      flex-shrink: 0;
+      font-size: 12px;
+    }
+
+    input[type="range"] {
+      -webkit-appearance: none;
+      flex: 1;
+      height: 4px;
+      background: #2a3350;
+      border-radius: 2px;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      width: 14px; height: 14px;
+      border-radius: 50%;
+      background: #44ddff;
+      cursor: pointer;
+    }
+
+    input[type="range"]::-moz-range-thumb {
+      width: 14px; height: 14px;
+      border-radius: 50%;
+      background: #44ddff;
+      border: none;
+      cursor: pointer;
+    }
+
+    .slider-val {
+      width: 80px;
+      text-align: right;
+      color: #c8d0e0;
+      font-size: 12px;
+    }
+
+    .calib-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 12px;
+    }
+
+    .calib-row span { color: #8090b0; flex: 1; }
+
+    .display-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-bottom: 10px;
+    }
+
+    .display-row label {
+      color: #6b7a99;
+      width: 120px;
+      flex-shrink: 0;
+      font-size: 12px;
+    }
+
+    .display-val {
+      color: #44ddff;
+      font-size: 12px;
+    }
+
+    /* Alarms */
+    .alarm-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+
+    .alarm-item {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: pointer;
+      padding: 4px 6px;
+      border-radius: 3px;
+      border: 1px solid transparent;
+      transition: border-color 0.1s;
+    }
+
+    .alarm-item:hover { border-color: #2a3350; }
+
+    .alarm-item input[type="checkbox"] {
+      accent-color: #ff8844;
+      width: 14px; height: 14px;
+      cursor: pointer;
+    }
+
+    .alarm-item .alarm-label { font-size: 12px; color: #c8d0e0; }
+    .alarm-item.active .alarm-label { color: #ff8844; }
+
+    .suppress-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 6px;
+      border: 1px solid transparent;
+      border-radius: 3px;
+      cursor: pointer;
+    }
+
+    .suppress-row:hover { border-color: #2a3350; }
+
+    .suppress-row input[type="checkbox"] {
+      accent-color: #ffdd44;
+      width: 14px; height: 14px;
+      cursor: pointer;
+    }
+
+    .suppress-row .alarm-label { font-size: 12px; color: #8090b0; }
+    .suppress-row.active .alarm-label { color: #ffdd44; }
+
+    /* Event log */
+    .log-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 6px;
+    }
+
+    #eventLog {
+      background: #0a0c10;
+      border: 1px solid #1e2535;
+      border-radius: 3px;
+      height: 140px;
+      overflow-y: auto;
+      padding: 6px 8px;
+      font-size: 11px;
+      line-height: 1.6;
+    }
+
+    .log-entry { color: #6b7a99; }
+    .log-entry .ts   { color: #2a3350; margin-right: 6px; }
+    .log-entry .tag  { margin-right: 6px; font-weight: bold; }
+    .log-entry .msg  { color: #8090b0; }
+    .log-entry.ok  .msg  { color: #44ff88; }
+    .log-entry.err .msg  { color: #ff4455; }
+    .log-entry.info .msg { color: #44ddff; }
+    .log-entry.warn .msg { color: #ffdd44; }
+
+    #eventLog::-webkit-scrollbar { width: 6px; }
+    #eventLog::-webkit-scrollbar-track { background: #0a0c10; }
+    #eventLog::-webkit-scrollbar-thumb { background: #1e2535; border-radius: 3px; }
+
+    /* Tab content area */
+    .tab-content { display: none; }
+    .tab-content.active { display: block; }
+  </style>
+</head>
+<body>
+
+<h1>Device Simulator Panel</h1>
+
+<!-- Tab bar -->
+<div class="tab-bar" id="tabBar"></div>
+
+<!-- Tab content panels are generated dynamically -->
+<div id="tabContentArea"></div>
+
+<!-- Event Log (shared) -->
+<div class="panel">
+  <div class="log-header">
+    <div class="panel-title" style="margin:0">Event Log</div>
+    <button onclick="clearLog()">Clear</button>
+  </div>
+  <div id="eventLog"></div>
+</div>
+
+<script>
+// ── Device Definitions ──────────────────────────────────────────────────────
+
+const DEVICE_DEFS = {
+  ct: {
+    label: 'CT Scan',
+    color: '#44ddff',
+    defaultId: 'ct-1',
+    deviceType: 'ImagingMachine',
+    roomId: 'imaging',
+    controls: [
+      { type: 'select', key: 'scanStatus', label: 'Scan Status', options: ['idle', 'positioning', 'scanning', 'processing'] },
+      { type: 'select', key: 'protocol', label: 'Protocol', options: ['Abdomen CT', 'Head CT', 'Chest CT', 'Spine CT'] },
+      { type: 'slider', key: 'kvp', label: 'kVp', min: 80, max: 140, step: 5, value: 120, suffix: '' },
+      { type: 'slider', key: 'dose', label: 'Dose', min: 0, max: 15, step: 0.1, value: 3.2, suffix: ' mGy', decimals: 1 },
+      { type: 'calib' },
+    ],
+    alarms: ['calibration-due', 'high-dose'],
+    buildTelemetry(tab) {
+      return {
+        deviceType: 'ImagingMachine',
+        subType: 'ct_scan',
+        kvp: tab.vals.kvp,
+        protocol: tab.vals.protocol,
+        scanStatus: tab.deviceState === 'inuse' ? tab.vals.scanStatus : 'idle',
+        radiationDoseMgy: tab.vals.dose,
+        lastCalibrationMinutes: tab.calibMinutes,
+        alarms: getActiveAlarms(tab),
+        alarmsSupressed: tab.suppress,
+        isCompromised: tab.deviceState === 'broken',
+      };
+    },
+  },
+
+  xray: {
+    label: 'X-Ray',
+    color: '#88aaff',
+    defaultId: 'xray-1',
+    deviceType: 'ImagingMachine',
+    roomId: 'imaging',
+    controls: [
+      { type: 'select', key: 'scanStatus', label: 'Scan Status', options: ['idle', 'positioning', 'scanning', 'processing'] },
+      { type: 'select', key: 'protocol', label: 'Protocol', options: ['Chest PA', 'Chest Lateral', 'Abdomen AP', 'Pelvis AP'] },
+      { type: 'slider', key: 'kvp', label: 'kVp', min: 40, max: 120, step: 5, value: 70, suffix: '' },
+      { type: 'slider', key: 'dose', label: 'Dose', min: 0, max: 5, step: 0.1, value: 0.5, suffix: ' mGy', decimals: 1 },
+      { type: 'calib' },
+    ],
+    alarms: ['calibration-due', 'high-dose'],
+    buildTelemetry(tab) {
+      return {
+        deviceType: 'ImagingMachine',
+        subType: 'xray',
+        kvp: tab.vals.kvp,
+        protocol: tab.vals.protocol,
+        scanStatus: tab.deviceState === 'inuse' ? tab.vals.scanStatus : 'idle',
+        radiationDoseMgy: tab.vals.dose,
+        lastCalibrationMinutes: tab.calibMinutes,
+        alarms: getActiveAlarms(tab),
+        alarmsSupressed: tab.suppress,
+        isCompromised: tab.deviceState === 'broken',
+      };
+    },
+  },
+
+  pump: {
+    label: 'Pump',
+    color: '#44ff88',
+    defaultId: 'pump-1',
+    deviceType: 'InfusionPump',
+    roomId: 'er-1',
+    controls: [
+      { type: 'select', key: 'drugName', label: 'Drug', options: ['Dopamine', 'Heparin', 'Normal Saline', 'Norepinephrine', 'Vancomycin'] },
+      { type: 'select', key: 'concentration', label: 'Concentration', options: ['1 mg/mL', '2 mg/mL', '5 mg/mL', '10 mg/mL'] },
+      { type: 'slider', key: 'rateMLperHr', label: 'Rate', min: 0, max: 300, step: 1, value: 50, suffix: ' mL/hr' },
+      { type: 'slider', key: 'vtbi', label: 'VTBI', min: 0, max: 1000, step: 10, value: 250, suffix: ' mL' },
+      { type: 'display', key: 'volumeInfused', label: 'Vol Infused', suffix: ' mL', decimals: 1 },
+    ],
+    alarms: ['occlusion', 'air-in-line', 'near-empty', 'rate-change'],
+    buildTelemetry(tab) {
+      return {
+        deviceType: 'InfusionPump',
+        drugName: tab.vals.drugName,
+        concentration: tab.vals.concentration,
+        rateMLperHr: tab.vals.rateMLperHr,
+        vtbi: tab.vals.vtbi,
+        volumeInfused: tab.vals.volumeInfused,
+        alarms: getActiveAlarms(tab),
+        alarmsSupressed: tab.suppress,
+        isCompromised: tab.deviceState === 'broken',
+      };
+    },
+  },
+
+  monitor: {
+    label: 'Monitor',
+    color: '#ff8844',
+    defaultId: 'monitor-1',
+    deviceType: 'Monitor',
+    roomId: 'icu-1',
+    controls: [
+      { type: 'slider', key: 'heartRate', label: 'Heart Rate', min: 30, max: 220, step: 1, value: 72, suffix: ' bpm' },
+      { type: 'slider', key: 'spo2', label: 'SpO2', min: 70, max: 100, step: 1, value: 98, suffix: '%' },
+      { type: 'slider', key: 'nibpSystolic', label: 'Systolic BP', min: 60, max: 240, step: 1, value: 120, suffix: ' mmHg' },
+      { type: 'slider', key: 'nibpDiastolic', label: 'Diastolic BP', min: 40, max: 160, step: 1, value: 80, suffix: ' mmHg' },
+      { type: 'slider', key: 'respRate', label: 'Resp Rate', min: 4, max: 40, step: 1, value: 16, suffix: ' /min' },
+      { type: 'slider', key: 'tempCelsius', label: 'Temp', min: 34, max: 42, step: 0.1, value: 36.8, suffix: ' C', decimals: 1 },
+    ],
+    alarms: ['hr-high', 'hr-low', 'spo2-low', 'bp-high'],
+    buildTelemetry(tab) {
+      return {
+        deviceType: 'Monitor',
+        heartRate: tab.vals.heartRate,
+        spo2: tab.vals.spo2,
+        nibpSystolic: tab.vals.nibpSystolic,
+        nibpDiastolic: tab.vals.nibpDiastolic,
+        respRate: tab.vals.respRate,
+        tempCelsius: tab.vals.tempCelsius,
+        alarms: getActiveAlarms(tab),
+        alarmsSupressed: tab.suppress,
+        isCompromised: tab.deviceState === 'broken',
+      };
+    },
+  },
+
+  vent: {
+    label: 'Ventilator',
+    color: '#dd44ff',
+    defaultId: 'vent-1',
+    deviceType: 'Ventilator',
+    roomId: 'icu-1',
+    controls: [
+      { type: 'select', key: 'mode', label: 'Mode', options: ['AC', 'SIMV', 'PSV', 'CPAP'] },
+      { type: 'slider', key: 'tidalVolumeMl', label: 'Tidal Volume', min: 200, max: 800, step: 10, value: 500, suffix: ' mL' },
+      { type: 'slider', key: 'peepCmH2O', label: 'PEEP', min: 0, max: 20, step: 1, value: 5, suffix: ' cmH2O' },
+      { type: 'slider', key: 'fiO2Pct', label: 'FiO2', min: 21, max: 100, step: 1, value: 40, suffix: '%' },
+      { type: 'slider', key: 'setRespRate', label: 'Resp Rate', min: 8, max: 30, step: 1, value: 14, suffix: ' /min' },
+      { type: 'slider', key: 'peakPressureCmH2O', label: 'Peak Pressure', min: 5, max: 50, step: 1, value: 20, suffix: ' cmH2O' },
+      { type: 'display', key: 'minuteVentilationL', label: 'Minute Vent', suffix: ' L', decimals: 1 },
+    ],
+    alarms: ['high-pressure', 'low-volume', 'disconnect'],
+    buildTelemetry(tab) {
+      return {
+        deviceType: 'Ventilator',
+        mode: tab.vals.mode,
+        tidalVolumeMl: tab.vals.tidalVolumeMl,
+        peepCmH2O: tab.vals.peepCmH2O,
+        fiO2Pct: tab.vals.fiO2Pct,
+        setRespRate: tab.vals.setRespRate,
+        peakPressureCmH2O: tab.vals.peakPressureCmH2O,
+        minuteVentilationL: tab.vals.minuteVentilationL,
+        alarms: getActiveAlarms(tab),
+        alarmsSupressed: tab.suppress,
+        isCompromised: tab.deviceState === 'broken',
+      };
+    },
+  },
+
+  lab: {
+    label: 'Lab',
+    color: '#ffdd44',
+    defaultId: 'lab-1',
+    deviceType: 'LabAnalyzer',
+    roomId: 'lab',
+    controls: [
+      { type: 'slider', key: 'reagentLevelPct', label: 'Reagent Level', min: 0, max: 100, step: 1, value: 85, suffix: '%' },
+      { type: 'slider', key: 'samplesQueued', label: 'Samples Queued', min: 0, max: 10, step: 1, value: 0, suffix: '' },
+      { type: 'display', key: 'samplesProcessed', label: 'Samples Done', suffix: '' },
+      { type: 'select', key: 'runStatus', label: 'Run Status', options: ['idle', 'running', 'error'] },
+      { type: 'calib' },
+    ],
+    alarms: ['reagent-low', 'calibration-due', 'error'],
+    buildTelemetry(tab) {
+      return {
+        deviceType: 'LabAnalyzer',
+        reagentLevelPct: tab.vals.reagentLevelPct,
+        samplesQueued: tab.vals.samplesQueued,
+        samplesProcessed: tab.vals.samplesProcessed,
+        lastCalibrationMinutes: tab.calibMinutes,
+        runStatus: tab.vals.runStatus || 'idle',
+        alarms: getActiveAlarms(tab),
+        alarmsSupressed: tab.suppress,
+        isCompromised: tab.deviceState === 'broken',
+      };
+    },
+  },
+};
+
+// ── Per-Tab State ───────────────────────────────────────────────────────────
+
+const tabState = {};
+let activeTab = null;
+
+function initTabState(tabId) {
+  const def = DEVICE_DEFS[tabId];
+  const vals = {};
+  for (const c of def.controls) {
+    if (c.type === 'slider') vals[c.key] = c.value;
+    else if (c.type === 'select') vals[c.key] = c.options[0];
+    else if (c.type === 'display') vals[c.key] = 0;
+  }
+  tabState[tabId] = {
+    ws: null,
+    snapshotTimer: null,
+    statusTimer: null,
+    calibTimer: null,
+    deviceState: 'idle',
+    calibMinutes: 0,
+    lastTxTime: null,
+    suppress: false,
+    alarmChecked: {},
+    vals,
+    deviceId: def.defaultId,
+    brokerUrl: 'ws://localhost:3001',
+  };
+  // start calibration clock for tabs that have calib control
+  if (def.controls.some(c => c.type === 'calib')) {
+    tabState[tabId].calibTimer = setInterval(() => {
+      tabState[tabId].calibMinutes++;
+      updateCalibDisplay(tabId);
+    }, 60_000);
+  }
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+function ts() {
+  const d = new Date();
+  return [d.getHours(), d.getMinutes(), d.getSeconds()]
+    .map(n => String(n).padStart(2, '0')).join(':');
+}
+
+function log(tabId, msg, cls = '') {
+  const def = DEVICE_DEFS[tabId];
+  const el = document.getElementById('eventLog');
+  const entry = document.createElement('div');
+  entry.className = 'log-entry ' + cls;
+  entry.innerHTML = `<span class="ts">${ts()}</span><span class="tag" style="color:${def.color}">[${def.label}]</span><span class="msg">${msg}</span>`;
+  el.appendChild(entry);
+  while (el.children.length > 100) el.removeChild(el.firstChild);
+  el.scrollTop = el.scrollHeight;
+}
+
+function clearLog() {
+  document.getElementById('eventLog').innerHTML = '';
+}
+
+function getActiveAlarms(tab) {
+  const alarms = [];
+  for (const [name, checked] of Object.entries(tab.alarmChecked)) {
+    if (checked) alarms.push(name);
+  }
+  return alarms;
+}
+
+const STATE_MAP = {
+  idle: 'Idle',
+  inuse: 'InUse',
+  broken: 'Broken',
+  offline: 'Idle',
+};
+
+// ── Snapshot ────────────────────────────────────────────────────────────────
+
+function buildSnapshot(tabId) {
+  const tab = tabState[tabId];
+  const def = DEVICE_DEFS[tabId];
+  const isOnline = tab.deviceState !== 'offline' && tab.deviceState !== 'broken';
+
+  // compute derived values
+  if (tabId === 'pump') {
+    // volumeInfused accumulates based on rate (mL/hr → mL/s × 1s interval)
+    // This is just initial; the ticker handles increments
+  }
+  if (tabId === 'vent') {
+    tab.vals.minuteVentilationL = parseFloat(((tab.vals.tidalVolumeMl * tab.vals.setRespRate) / 1000).toFixed(1));
+  }
+
+  return {
+    type: 'snapshot',
+    deviceId: tab.deviceId,
+    timestamp: Date.now(),
+    isOnline,
+    state: STATE_MAP[tab.deviceState],
+    alarms: getActiveAlarms(tab),
+    telemetry: def.buildTelemetry(tab),
+  };
+}
+
+function sendSnapshot(tabId, reason = '') {
+  const tab = tabState[tabId];
+  if (!tab.ws || tab.ws.readyState !== WebSocket.OPEN) return;
+  const snap = buildSnapshot(tabId);
+  tab.ws.send(JSON.stringify(snap));
+  tab.lastTxTime = Date.now();
+  if (reason) log(tabId, `Snapshot sent (${reason})`, '');
+}
+
+// ── Connection ──────────────────────────────────────────────────────────────
+
+function toggleConnect(tabId) {
+  const tab = tabState[tabId];
+  if (tab.ws && tab.ws.readyState === WebSocket.OPEN) {
+    disconnectTab(tabId);
+  } else {
+    connectTab(tabId);
+  }
+}
+
+function connectTab(tabId) {
+  const tab = tabState[tabId];
+  const def = DEVICE_DEFS[tabId];
+  const url = tab.brokerUrl;
+  if (!url) return;
+
+  log(tabId, `Connecting to ${url}...`, 'info');
+  updateConnUI(tabId, 'connecting');
+
+  try {
+    tab.ws = new WebSocket(url);
+  } catch (e) {
+    log(tabId, `WebSocket error: ${e.message}`, 'err');
+    updateConnUI(tabId, 'disconnected');
+    return;
+  }
+
+  tab.ws.onopen = () => {
+    updateConnUI(tabId, 'connected');
+    log(tabId, 'Connected', 'ok');
+
+    tab.ws.send(JSON.stringify({
+      type: 'hello',
+      deviceId: tab.deviceId,
+      deviceType: def.deviceType,
+      label: `${def.label} (Panel)`,
+      roomId: def.roomId,
+    }));
+    log(tabId, `Sent hello as ${tab.deviceId}`, 'info');
+
+    sendSnapshot(tabId, 'initial');
+
+    tab.snapshotTimer = setInterval(() => {
+      // tick pump volume
+      if (tabId === 'pump' && tab.deviceState === 'inuse') {
+        tab.vals.volumeInfused = parseFloat((tab.vals.volumeInfused + tab.vals.rateMLperHr / 3600).toFixed(1));
+        updateDisplayValue(tabId, 'volumeInfused');
+      }
+      // tick lab samples
+      if (tabId === 'lab' && tab.vals.runStatus === 'running' && tab.deviceState === 'inuse') {
+        if (tab.vals.samplesQueued > 0) {
+          tab.vals.samplesQueued = Math.max(0, tab.vals.samplesQueued - 1);
+          tab.vals.samplesProcessed++;
+          updateSliderValue(tabId, 'samplesQueued');
+          updateDisplayValue(tabId, 'samplesProcessed');
+        }
+      }
+      sendSnapshot(tabId);
+    }, 1000);
+
+    tab.statusTimer = setInterval(() => updateStatusBar(tabId), 250);
+    updateTabDot(tabId, true);
+  };
+
+  tab.ws.onmessage = () => {};
+
+  tab.ws.onerror = () => { log(tabId, 'WebSocket error', 'err'); };
+
+  tab.ws.onclose = (evt) => {
+    clearTabTimers(tabId);
+    updateConnUI(tabId, 'disconnected');
+    updateTabDot(tabId, false);
+    log(tabId, `Disconnected (code ${evt.code})`, 'warn');
+  };
+}
+
+function disconnectTab(tabId) {
+  const tab = tabState[tabId];
+  if (!tab.ws) return;
+  if (tab.ws.readyState === WebSocket.OPEN) {
+    tab.ws.send(JSON.stringify({ type: 'bye', deviceId: tab.deviceId }));
+    log(tabId, `Sent bye as ${tab.deviceId}`, 'warn');
+  }
+  tab.ws.close();
+  tab.ws = null;
+  clearTabTimers(tabId);
+  updateConnUI(tabId, 'disconnected');
+  updateTabDot(tabId, false);
+}
+
+function clearTabTimers(tabId) {
+  const tab = tabState[tabId];
+  if (tab.snapshotTimer) { clearInterval(tab.snapshotTimer); tab.snapshotTimer = null; }
+  if (tab.statusTimer) { clearInterval(tab.statusTimer); tab.statusTimer = null; }
+}
+
+// ── UI Updates ──────────────────────────────────────────────────────────────
+
+function updateConnUI(tabId, state) {
+  if (activeTab !== tabId) return;
+  const dot = document.getElementById('statusDot');
+  const text = document.getElementById('statusText');
+  const btn = document.getElementById('connectBtn');
+  dot.className = 'dot ' + state;
+  if (state === 'connected') {
+    text.textContent = 'Connected - last tx: 0.0s ago';
+    btn.textContent = 'Disconnect';
+  } else if (state === 'connecting') {
+    text.textContent = 'Connecting...';
+    btn.textContent = 'Cancel';
+  } else {
+    text.textContent = 'Disconnected';
+    btn.textContent = 'Connect';
+  }
+}
+
+function updateStatusBar(tabId) {
+  if (activeTab !== tabId) return;
+  const tab = tabState[tabId];
+  if (!tab.ws || tab.ws.readyState !== WebSocket.OPEN) return;
+  const elapsed = tab.lastTxTime ? ((Date.now() - tab.lastTxTime) / 1000).toFixed(1) : '-';
+  document.getElementById('statusText').textContent = `Connected - last tx: ${elapsed}s ago`;
+}
+
+function updateTabDot(tabId, live) {
+  const dotEl = document.querySelector(`.tab-btn[data-tab="${tabId}"] .tab-dot`);
+  if (dotEl) dotEl.className = 'tab-dot' + (live ? ' live' : '');
+}
+
+function updateCalibDisplay(tabId) {
+  if (activeTab !== tabId) return;
+  const el = document.getElementById('calibText');
+  if (el) el.textContent = `Calibration: ${tabState[tabId].calibMinutes} min ago`;
+}
+
+function updateDisplayValue(tabId, key) {
+  if (activeTab !== tabId) return;
+  const el = document.getElementById(`display-${key}`);
+  if (!el) return;
+  const def = DEVICE_DEFS[tabId];
+  const ctrl = def.controls.find(c => c.key === key);
+  const val = tabState[tabId].vals[key];
+  const decimals = ctrl && ctrl.decimals != null ? ctrl.decimals : 0;
+  el.textContent = parseFloat(val).toFixed(decimals) + (ctrl ? ctrl.suffix : '');
+}
+
+function updateSliderValue(tabId, key) {
+  if (activeTab !== tabId) return;
+  const slider = document.getElementById(`slider-${key}`);
+  const valEl = document.getElementById(`sliderval-${key}`);
+  if (slider) slider.value = tabState[tabId].vals[key];
+  if (valEl) {
+    const def = DEVICE_DEFS[tabId];
+    const ctrl = def.controls.find(c => c.key === key);
+    const decimals = ctrl && ctrl.decimals != null ? ctrl.decimals : 0;
+    valEl.textContent = parseFloat(tabState[tabId].vals[key]).toFixed(decimals) + (ctrl ? ctrl.suffix : '');
+  }
+}
+
+// ── Tab Rendering ───────────────────────────────────────────────────────────
+
+function switchTab(tabId) {
+  activeTab = tabId;
+  // update tab buttons
+  document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+  // render content
+  renderTabContent(tabId);
+}
+
+function renderTabContent(tabId) {
+  const tab = tabState[tabId];
+  const def = DEVICE_DEFS[tabId];
+  const area = document.getElementById('tabContentArea');
+
+  // Connection panel
+  let html = `
+  <div class="panel">
+    <div class="panel-title">Connection</div>
+    <div class="conn-row">
+      <label>Broker URL</label>
+      <input type="text" id="brokerUrl" value="${tab.brokerUrl}" onchange="tabState['${tabId}'].brokerUrl = this.value">
+      <button id="connectBtn" onclick="toggleConnect('${tabId}')">${tab.ws && tab.ws.readyState === WebSocket.OPEN ? 'Disconnect' : 'Connect'}</button>
+    </div>
+    <div class="conn-row">
+      <label>Device ID</label>
+      <input type="text" id="deviceIdInput" value="${tab.deviceId}" onchange="tabState['${tabId}'].deviceId = this.value.trim() || '${def.defaultId}'">
+    </div>
+    <div class="status-line">
+      <div class="dot ${tab.ws && tab.ws.readyState === WebSocket.OPEN ? 'connected' : 'disconnected'}" id="statusDot"></div>
+      <span id="statusText">${tab.ws && tab.ws.readyState === WebSocket.OPEN ? 'Connected' : 'Disconnected'}</span>
+    </div>
+  </div>`;
+
+  // Device State
+  const states = ['idle', 'inuse', 'broken', 'offline'];
+  const stateLabels = { idle: 'Idle', inuse: 'In Use', broken: 'Broken', offline: 'Offline' };
+  html += `
+  <div class="panel">
+    <div class="panel-title">Device State</div>
+    <div class="state-buttons">`;
+  for (const s of states) {
+    let cls = 'state-btn';
+    if (tab.deviceState === s) {
+      if (s === 'broken') cls += ' active-red';
+      else if (s === 'offline') cls += ' active-yellow';
+      else cls += ' active';
+    }
+    html += `<button class="${cls}" onclick="setDeviceState('${tabId}','${s}')">${stateLabels[s]}</button>`;
+  }
+  html += `</div></div>`;
+
+  // Parameters
+  html += `
+  <div class="panel">
+    <div class="panel-title">Parameters</div>`;
+
+  for (const ctrl of def.controls) {
+    if (ctrl.type === 'select') {
+      html += `<div class="form-row"><label>${ctrl.label}</label><select id="select-${ctrl.key}" onchange="onSelectChange('${tabId}','${ctrl.key}',this.value)">`;
+      for (const opt of ctrl.options) {
+        const sel = tab.vals[ctrl.key] === opt ? ' selected' : '';
+        html += `<option value="${opt}"${sel}>${opt}</option>`;
+      }
+      html += `</select></div>`;
+    } else if (ctrl.type === 'slider') {
+      const decimals = ctrl.decimals != null ? ctrl.decimals : 0;
+      const dispVal = parseFloat(tab.vals[ctrl.key]).toFixed(decimals) + ctrl.suffix;
+      html += `<div class="slider-row">
+        <label>${ctrl.label}</label>
+        <input type="range" id="slider-${ctrl.key}" min="${ctrl.min}" max="${ctrl.max}" step="${ctrl.step}" value="${tab.vals[ctrl.key]}"
+          oninput="onSliderChange('${tabId}','${ctrl.key}',this.value)">
+        <span class="slider-val" id="sliderval-${ctrl.key}">${dispVal}</span>
+      </div>`;
+    } else if (ctrl.type === 'display') {
+      const decimals = ctrl.decimals != null ? ctrl.decimals : 0;
+      const dispVal = parseFloat(tab.vals[ctrl.key]).toFixed(decimals) + ctrl.suffix;
+      html += `<div class="display-row">
+        <label>${ctrl.label}</label>
+        <span class="display-val" id="display-${ctrl.key}">${dispVal}</span>
+      </div>`;
+    } else if (ctrl.type === 'calib') {
+      html += `<div class="calib-row">
+        <span id="calibText">Calibration: ${tab.calibMinutes} min ago</span>
+        <button onclick="resetCalibration('${tabId}')">Reset</button>
+      </div>`;
+    }
+  }
+  html += `</div>`;
+
+  // Alarms
+  html += `
+  <div class="panel">
+    <div class="panel-title">Alarms</div>
+    <div class="alarm-grid">`;
+  for (const alarm of def.alarms) {
+    const checked = tab.alarmChecked[alarm] ? ' checked' : '';
+    const activeCls = tab.alarmChecked[alarm] ? ' active' : '';
+    html += `<label class="alarm-item${activeCls}">
+      <input type="checkbox"${checked} onchange="onAlarmToggle('${tabId}','${alarm}',this.checked, this)">
+      <span class="alarm-label">${alarm}</span>
+    </label>`;
+  }
+  html += `</div>
+    <label class="suppress-row${tab.suppress ? ' active' : ''}">
+      <input type="checkbox"${tab.suppress ? ' checked' : ''} onchange="onSuppressToggle('${tabId}',this.checked, this)">
+      <span class="alarm-label">Suppress all alarms</span>
+    </label>
+  </div>`;
+
+  area.innerHTML = html;
+}
+
+// ── Control Handlers ────────────────────────────────────────────────────────
+
+function setDeviceState(tabId, state) {
+  const tab = tabState[tabId];
+  tab.deviceState = state;
+  renderTabContent(tabId);
+  sendSnapshot(tabId, `state -> ${state}`);
+}
+
+function onSelectChange(tabId, key, value) {
+  tabState[tabId].vals[key] = value;
+  sendSnapshot(tabId, `${key} -> ${value}`);
+}
+
+function onSliderChange(tabId, key, value) {
+  const def = DEVICE_DEFS[tabId];
+  const ctrl = def.controls.find(c => c.key === key);
+  const numVal = parseFloat(value);
+  tabState[tabId].vals[key] = numVal;
+
+  const decimals = ctrl && ctrl.decimals != null ? ctrl.decimals : 0;
+  const valEl = document.getElementById(`sliderval-${key}`);
+  if (valEl) valEl.textContent = numVal.toFixed(decimals) + (ctrl ? ctrl.suffix : '');
+
+  // Update computed displays
+  if (tabId === 'vent') {
+    const tab = tabState[tabId];
+    tab.vals.minuteVentilationL = parseFloat(((tab.vals.tidalVolumeMl * tab.vals.setRespRate) / 1000).toFixed(1));
+    updateDisplayValue(tabId, 'minuteVentilationL');
+  }
+
+  sendSnapshot(tabId, `${key} -> ${numVal.toFixed(decimals)}`);
+}
+
+function onAlarmToggle(tabId, alarm, checked, el) {
+  tabState[tabId].alarmChecked[alarm] = checked;
+  const item = el.closest('.alarm-item');
+  if (item) item.classList.toggle('active', checked);
+  sendSnapshot(tabId, `alarm ${alarm} ${checked ? 'on' : 'off'}`);
+}
+
+function onSuppressToggle(tabId, checked, el) {
+  tabState[tabId].suppress = checked;
+  const row = el.closest('.suppress-row');
+  if (row) row.classList.toggle('active', checked);
+  sendSnapshot(tabId, `suppress ${checked ? 'on' : 'off'}`);
+}
+
+function resetCalibration(tabId) {
+  tabState[tabId].calibMinutes = 0;
+  updateCalibDisplay(tabId);
+  sendSnapshot(tabId, 'calibration reset');
+  log(tabId, 'Calibration timer reset', 'info');
+}
+
+// ── Build UI ────────────────────────────────────────────────────────────────
+
+function buildTabBar() {
+  const bar = document.getElementById('tabBar');
+  for (const [tabId, def] of Object.entries(DEVICE_DEFS)) {
+    const btn = document.createElement('button');
+    btn.className = 'tab-btn';
+    btn.dataset.tab = tabId;
+    btn.innerHTML = `${def.label}<span class="tab-dot"></span>`;
+    btn.onclick = () => switchTab(tabId);
+    bar.appendChild(btn);
+  }
+}
+
+// ── Init ────────────────────────────────────────────────────────────────────
+
+function init() {
+  for (const tabId of Object.keys(DEVICE_DEFS)) {
+    initTabState(tabId);
+  }
+  buildTabBar();
+  switchTab('ct');
+  log('ct', 'Device Simulator Panel ready', 'info');
+}
+
+// ── beforeunload: send bye for all connected tabs ───────────────────────────
+
+window.addEventListener('beforeunload', () => {
+  for (const [tabId, tab] of Object.entries(tabState)) {
+    if (tab.ws && tab.ws.readyState === WebSocket.OPEN) {
+      tab.ws.send(JSON.stringify({ type: 'bye', deviceId: tab.deviceId }));
+    }
+  }
+});
+
+document.addEventListener('DOMContentLoaded', init);
+</script>
+</body>
+</html>
