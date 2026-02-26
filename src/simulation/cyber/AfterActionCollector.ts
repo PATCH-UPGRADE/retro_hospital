@@ -2,17 +2,29 @@
  * Event-driven metric collector for after-action reports.
  *
  * Subscribes to patient events (LWBS, medivac, diverted) and maintains
- * running counters. When a threat activates, snapshots current counters.
- * When it resolves, computes deltas and builds a report.
+ * running counters. In exercise mode, accumulates per-threat summaries
+ * and produces a single ExerciseSummaryReport at exercise completion.
+ * In normal mode, threats are tracked but no reports are generated.
  */
 
 import { EventBus } from '../EventBus';
-import { AfterActionReport, computeImpactScore } from './AfterActionReport';
+import { AfterActionReport, ThreatSummary, ExerciseSummaryReport, computeImpactScore } from './AfterActionReport';
 
 interface ThreatSnapshot {
   scenarioId: string;
   scenarioName: string;
   activatedAt: number;
+  lwbsAtStart: number;
+  medivacAtStart: number;
+  divertedAtStart: number;
+  fallbacksUsedAtStart: number;
+  fallbackFailuresAtStart: number;
+}
+
+interface ExerciseSnapshot {
+  exerciseId: string;
+  exerciseName: string;
+  startedAt: number;
   lwbsAtStart: number;
   medivacAtStart: number;
   divertedAtStart: number;
@@ -33,8 +45,11 @@ export class AfterActionCollector {
   /** Per-threat snapshots taken at activation */
   private activeSnapshots: Map<string, ThreatSnapshot> = new Map();
 
-  /** Completed reports */
-  private completedReports: AfterActionReport[] = [];
+  /** Exercise mode state */
+  private _exerciseMode = false;
+  private exerciseSnapshot: ExerciseSnapshot | null = null;
+  private exerciseThreatSummaries: ThreatSummary[] = [];
+  private _latestExerciseSummary: ExerciseSummaryReport | null = null;
 
   constructor(eventBus: EventBus) {
     this.eventBus = eventBus;
@@ -45,6 +60,84 @@ export class AfterActionCollector {
     this.eventBus.on('patient:diverted', () => { this.divertedTotal++; });
     this.eventBus.on('downtime:fallback_used', () => { this.fallbacksUsedTotal++; });
     this.eventBus.on('downtime:fallback_failed', () => { this.fallbackFailuresTotal++; });
+  }
+
+  get exerciseMode(): boolean {
+    return this._exerciseMode;
+  }
+
+  get latestExerciseSummary(): ExerciseSummaryReport | null {
+    return this._latestExerciseSummary;
+  }
+
+  /**
+   * Enter exercise mode — snapshot counters for aggregate deltas at completion.
+   */
+  beginExercise(exerciseId: string, exerciseName: string, startedAt: number): void {
+    this._exerciseMode = true;
+    this.exerciseThreatSummaries = [];
+    this.exerciseSnapshot = {
+      exerciseId,
+      exerciseName,
+      startedAt,
+      lwbsAtStart: this.lwbsTotal,
+      medivacAtStart: this.medivacTotal,
+      divertedAtStart: this.divertedTotal,
+      fallbacksUsedAtStart: this.fallbacksUsedTotal,
+      fallbackFailuresAtStart: this.fallbackFailuresTotal,
+    };
+  }
+
+  /**
+   * Finalize the exercise — compute aggregate deltas, build ExerciseSummaryReport.
+   */
+  finalizeExercise(completedAt: number): ExerciseSummaryReport | null {
+    if (!this._exerciseMode || !this.exerciseSnapshot) return null;
+
+    const snap = this.exerciseSnapshot;
+    const lwbs = this.lwbsTotal - snap.lwbsAtStart;
+    const medivacs = this.medivacTotal - snap.medivacAtStart;
+    const diverted = this.divertedTotal - snap.divertedAtStart;
+    const durationMinutes = completedAt - snap.startedAt;
+    const fallbacksUsed = this.fallbacksUsedTotal - snap.fallbacksUsedAtStart;
+    const fallbackFailures = this.fallbackFailuresTotal - snap.fallbackFailuresAtStart;
+
+    // Count unique devices across all threat summaries
+    const totalDevicesCompromised = this.exerciseThreatSummaries.reduce(
+      (sum, t) => sum + t.devicesCompromised, 0,
+    );
+
+    const impactScore = computeImpactScore({
+      lwbsDuringThreat: lwbs,
+      medivacsDuringThreat: medivacs,
+      divertedDuringThreat: diverted,
+      durationMinutes,
+      devicesCompromised: totalDevicesCompromised,
+    });
+
+    const report: ExerciseSummaryReport = {
+      exerciseId: snap.exerciseId,
+      exerciseName: snap.exerciseName,
+      startedAt: snap.startedAt,
+      completedAt,
+      durationMinutes,
+      threatSummaries: [...this.exerciseThreatSummaries],
+      lwbsDuringExercise: lwbs,
+      medivacsDuringExercise: medivacs,
+      divertedDuringExercise: diverted,
+      totalDevicesCompromised,
+      fallbacksUsed,
+      fallbackFailures,
+      impactScore,
+    };
+
+    // Reset exercise state
+    this._exerciseMode = false;
+    this.exerciseSnapshot = null;
+    this.exerciseThreatSummaries = [];
+    this._latestExerciseSummary = report;
+
+    return report;
   }
 
   /**
@@ -64,7 +157,8 @@ export class AfterActionCollector {
   }
 
   /**
-   * Compute deltas and build a report when a threat resolves.
+   * Record threat resolution. In exercise mode, records a ThreatSummary.
+   * Returns null in both modes (no per-threat reports).
    */
   onThreatResolved(
     scenarioId: string,
@@ -72,60 +166,25 @@ export class AfterActionCollector {
     devicesCompromised: number,
     segmentsAffected: string[],
     ehrModulesAffected: string[],
-  ): AfterActionReport | null {
+  ): null {
     const snapshot = this.activeSnapshots.get(scenarioId);
     if (!snapshot) return null;
 
     this.activeSnapshots.delete(scenarioId);
 
-    const lwbsDuringThreat = this.lwbsTotal - snapshot.lwbsAtStart;
-    const medivacsDuringThreat = this.medivacTotal - snapshot.medivacAtStart;
-    const divertedDuringThreat = this.divertedTotal - snapshot.divertedAtStart;
-    const durationMinutes = resolvedAt - snapshot.activatedAt;
-    const fallbacksUsed = this.fallbacksUsedTotal - snapshot.fallbacksUsedAtStart;
-    const fallbackFailures = this.fallbackFailuresTotal - snapshot.fallbackFailuresAtStart;
+    if (this._exerciseMode) {
+      this.exerciseThreatSummaries.push({
+        scenarioId: snapshot.scenarioId,
+        scenarioName: snapshot.scenarioName,
+        activatedAt: snapshot.activatedAt,
+        resolvedAt,
+        durationMinutes: resolvedAt - snapshot.activatedAt,
+        devicesCompromised,
+        segmentsAffected,
+        ehrModulesAffected,
+      });
+    }
 
-    const partial = {
-      lwbsDuringThreat,
-      medivacsDuringThreat,
-      divertedDuringThreat,
-      durationMinutes,
-      devicesCompromised,
-    };
-
-    const report: AfterActionReport = {
-      scenarioId: snapshot.scenarioId,
-      scenarioName: snapshot.scenarioName,
-      activatedAt: snapshot.activatedAt,
-      resolvedAt,
-      durationMinutes,
-      lwbsDuringThreat,
-      medivacsDuringThreat,
-      divertedDuringThreat,
-      devicesCompromised,
-      segmentsAffected,
-      ehrModulesAffected,
-      fallbacksUsed,
-      fallbackFailures,
-      impactScore: computeImpactScore(partial),
-    };
-
-    this.completedReports.push(report);
-    return report;
-  }
-
-  getCompletedReports(): AfterActionReport[] {
-    return [...this.completedReports];
-  }
-
-  getLatestReport(): AfterActionReport | null {
-    return this.completedReports.length > 0
-      ? this.completedReports[this.completedReports.length - 1]
-      : null;
-  }
-
-  /** Number of completed reports (useful for polling for new reports) */
-  get reportCount(): number {
-    return this.completedReports.length;
+    return null;
   }
 }

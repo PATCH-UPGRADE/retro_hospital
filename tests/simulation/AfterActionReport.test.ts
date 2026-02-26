@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { computeImpactScore, AfterActionReport } from '../../src/simulation/cyber/AfterActionReport';
+import { computeImpactScore } from '../../src/simulation/cyber/AfterActionReport';
 import { AfterActionCollector } from '../../src/simulation/cyber/AfterActionCollector';
 import { EventBus } from '../../src/simulation/EventBus';
 
@@ -60,102 +60,123 @@ describe('AfterActionCollector', () => {
     collector = new AfterActionCollector(eventBus);
   });
 
-  it('captures LWBS delta during threat window', () => {
-    // Emit 2 LWBS before threat
-    eventBus.emit('patient:lwbs', {});
-    eventBus.emit('patient:lwbs', {});
+  describe('normal mode (no exercise)', () => {
+    it('onThreatResolved returns null', () => {
+      collector.onThreatActivated('ransomware', 'Ransomware Attack', 100);
+      eventBus.emit('patient:lwbs', {});
 
-    collector.onThreatActivated('ransomware', 'Ransomware Attack', 100);
+      const result = collector.onThreatResolved('ransomware', 200, 4, ['imaging'], ['pacs']);
+      expect(result).toBeNull();
+    });
 
-    // Emit 3 LWBS during threat
-    eventBus.emit('patient:lwbs', {});
-    eventBus.emit('patient:lwbs', {});
-    eventBus.emit('patient:lwbs', {});
+    it('returns null when resolving unknown threat', () => {
+      const result = collector.onThreatResolved('unknown', 100, 0, [], []);
+      expect(result).toBeNull();
+    });
 
-    const report = collector.onThreatResolved('ransomware', 200, 4, ['imaging'], ['pacs']);
-    expect(report).not.toBeNull();
-    expect(report!.lwbsDuringThreat).toBe(3);
+    it('exerciseMode is false by default', () => {
+      expect(collector.exerciseMode).toBe(false);
+    });
   });
 
-  it('captures medivac and diverted deltas', () => {
-    collector.onThreatActivated('pump_attack', 'Pump Attack', 50);
+  describe('exercise mode', () => {
+    it('beginExercise sets exerciseMode', () => {
+      collector.beginExercise('ex1', 'Exercise 1', 0);
+      expect(collector.exerciseMode).toBe(true);
+    });
 
-    eventBus.emit('patient:medivac', {});
-    eventBus.emit('patient:medivac', {});
-    eventBus.emit('patient:diverted', {});
+    it('onThreatResolved returns null in exercise mode too', () => {
+      collector.beginExercise('ex1', 'Exercise 1', 0);
+      collector.onThreatActivated('ransomware', 'Ransomware', 10);
+      const result = collector.onThreatResolved('ransomware', 50, 4, ['imaging'], ['pacs']);
+      expect(result).toBeNull();
+    });
 
-    const report = collector.onThreatResolved('pump_attack', 100, 2, [], []);
-    expect(report!.medivacsDuringThreat).toBe(2);
-    expect(report!.divertedDuringThreat).toBe(1);
-  });
+    it('finalizeExercise produces correct aggregate report', () => {
+      collector.beginExercise('ex1', 'Exercise 1', 0);
 
-  it('handles multiple overlapping threats with separate reports', () => {
-    collector.onThreatActivated('ransomware', 'Ransomware', 0);
-    eventBus.emit('patient:lwbs', {}); // counts for both
+      // Threat 1
+      collector.onThreatActivated('ransomware', 'Ransomware', 10);
+      eventBus.emit('patient:lwbs', {});
+      eventBus.emit('patient:lwbs', {});
+      eventBus.emit('patient:medivac', {});
+      collector.onThreatResolved('ransomware', 50, 4, ['imaging'], ['pacs']);
 
-    collector.onThreatActivated('pump_attack', 'Pump Attack', 10);
-    eventBus.emit('patient:lwbs', {}); // counts for both
+      // Threat 2
+      collector.onThreatActivated('pump_attack', 'Pump Attack', 60);
+      eventBus.emit('patient:diverted', {});
+      eventBus.emit('downtime:fallback_used', {});
+      eventBus.emit('downtime:fallback_failed', {});
+      collector.onThreatResolved('pump_attack', 80, 2, [], []);
 
-    // Resolve ransomware first
-    const report1 = collector.onThreatResolved('ransomware', 50, 4, [], []);
-    expect(report1!.lwbsDuringThreat).toBe(2);
+      const summary = collector.finalizeExercise(100);
+      expect(summary).not.toBeNull();
+      expect(summary!.exerciseId).toBe('ex1');
+      expect(summary!.exerciseName).toBe('Exercise 1');
+      expect(summary!.startedAt).toBe(0);
+      expect(summary!.completedAt).toBe(100);
+      expect(summary!.durationMinutes).toBe(100);
+      expect(summary!.lwbsDuringExercise).toBe(2);
+      expect(summary!.medivacsDuringExercise).toBe(1);
+      expect(summary!.divertedDuringExercise).toBe(1);
+      expect(summary!.totalDevicesCompromised).toBe(6); // 4 + 2
+      expect(summary!.fallbacksUsed).toBe(1);
+      expect(summary!.fallbackFailures).toBe(1);
+      expect(summary!.threatSummaries).toHaveLength(2);
+      expect(summary!.threatSummaries[0].scenarioId).toBe('ransomware');
+      expect(summary!.threatSummaries[0].durationMinutes).toBe(40);
+      expect(summary!.threatSummaries[1].scenarioId).toBe('pump_attack');
+      expect(summary!.impactScore).toBeGreaterThan(0);
+    });
 
-    // One more LWBS after ransomware resolved (only counts for pump)
-    eventBus.emit('patient:lwbs', {});
+    it('finalizeExercise resets exercise mode', () => {
+      collector.beginExercise('ex1', 'Exercise 1', 0);
+      expect(collector.exerciseMode).toBe(true);
 
-    const report2 = collector.onThreatResolved('pump_attack', 60, 2, [], []);
-    expect(report2!.lwbsDuringThreat).toBe(2); // 2 LWBS since pump activated (1 during overlap + 1 after ransomware resolved)
+      collector.finalizeExercise(100);
+      expect(collector.exerciseMode).toBe(false);
+    });
 
-    expect(collector.getCompletedReports()).toHaveLength(2);
-  });
+    it('latestExerciseSummary persists after finalize', () => {
+      expect(collector.latestExerciseSummary).toBeNull();
 
-  it('report persists after resolve', () => {
-    collector.onThreatActivated('ransomware', 'Ransomware', 0);
-    collector.onThreatResolved('ransomware', 100, 2, ['lab'], ['lis']);
+      collector.beginExercise('ex1', 'Exercise 1', 0);
+      collector.finalizeExercise(100);
 
-    const reports = collector.getCompletedReports();
-    expect(reports).toHaveLength(1);
-    expect(reports[0].scenarioId).toBe('ransomware');
-  });
+      expect(collector.latestExerciseSummary).not.toBeNull();
+      expect(collector.latestExerciseSummary!.exerciseId).toBe('ex1');
+    });
 
-  it('report includes correct device count and segments', () => {
-    collector.onThreatActivated('ransomware', 'Ransomware', 0);
-    const report = collector.onThreatResolved(
-      'ransomware', 1440, 6,
-      ['imaging', 'lab', 'icu'],
-      ['pacs', 'lis', 'cpoe'],
-    );
-    expect(report!.devicesCompromised).toBe(6);
-    expect(report!.segmentsAffected).toEqual(['imaging', 'lab', 'icu']);
-    expect(report!.ehrModulesAffected).toEqual(['pacs', 'lis', 'cpoe']);
-  });
+    it('finalizeExercise returns null when not in exercise mode', () => {
+      const result = collector.finalizeExercise(100);
+      expect(result).toBeNull();
+    });
 
-  it('returns null when resolving unknown threat', () => {
-    const report = collector.onThreatResolved('unknown', 100, 0, [], []);
-    expect(report).toBeNull();
-  });
+    it('events before exercise do not count in exercise totals', () => {
+      // LWBS before exercise starts
+      eventBus.emit('patient:lwbs', {});
+      eventBus.emit('patient:lwbs', {});
 
-  it('getLatestReport returns most recent report', () => {
-    expect(collector.getLatestReport()).toBeNull();
+      collector.beginExercise('ex1', 'Exercise 1', 50);
 
-    collector.onThreatActivated('a', 'A', 0);
-    collector.onThreatResolved('a', 10, 1, [], []);
+      // Only 1 LWBS during exercise
+      eventBus.emit('patient:lwbs', {});
 
-    collector.onThreatActivated('b', 'B', 20);
-    collector.onThreatResolved('b', 30, 2, [], []);
+      collector.onThreatActivated('ransomware', 'Ransomware', 60);
+      collector.onThreatResolved('ransomware', 70, 1, [], []);
 
-    expect(collector.getLatestReport()!.scenarioId).toBe('b');
-  });
+      const summary = collector.finalizeExercise(100);
+      expect(summary!.lwbsDuringExercise).toBe(1);
+    });
 
-  it('tracks downtime fallback metrics', () => {
-    collector.onThreatActivated('ransomware', 'Ransomware', 0);
+    it('threat summaries include segments and EHR modules', () => {
+      collector.beginExercise('ex1', 'Exercise 1', 0);
+      collector.onThreatActivated('ransomware', 'Ransomware', 10);
+      collector.onThreatResolved('ransomware', 50, 4, ['imaging', 'lab'], ['pacs', 'lis']);
 
-    eventBus.emit('downtime:fallback_used', {});
-    eventBus.emit('downtime:fallback_used', {});
-    eventBus.emit('downtime:fallback_failed', {});
-
-    const report = collector.onThreatResolved('ransomware', 100, 2, [], []);
-    expect(report!.fallbacksUsed).toBe(2);
-    expect(report!.fallbackFailures).toBe(1);
+      const summary = collector.finalizeExercise(100);
+      expect(summary!.threatSummaries[0].segmentsAffected).toEqual(['imaging', 'lab']);
+      expect(summary!.threatSummaries[0].ehrModulesAffected).toEqual(['pacs', 'lis']);
+    });
   });
 });

@@ -45,6 +45,45 @@ export interface AfterActionReport {
  *   Devices:    3 pts each (cap 15)
  *   Total capped at 100
  */
+/** Summary of a single threat within an exercise */
+export interface ThreatSummary {
+  scenarioId: string;
+  scenarioName: string;
+  activatedAt: number;
+  resolvedAt: number;
+  durationMinutes: number;
+  devicesCompromised: number;
+  segmentsAffected: string[];
+  ehrModulesAffected: string[];
+}
+
+/** Comprehensive report generated at exercise completion */
+export interface ExerciseSummaryReport {
+  exerciseId: string;
+  exerciseName: string;
+  startedAt: number;
+  completedAt: number;
+  durationMinutes: number;
+
+  /** Per-threat breakdown */
+  threatSummaries: ThreatSummary[];
+
+  /** Aggregate patient metrics (deltas from exercise start to end) */
+  lwbsDuringExercise: number;
+  medivacsDuringExercise: number;
+  divertedDuringExercise: number;
+
+  /** Total unique devices compromised across all threats */
+  totalDevicesCompromised: number;
+
+  /** Downtime fallback totals */
+  fallbacksUsed: number;
+  fallbackFailures: number;
+
+  /** Computed impact score 0–100 */
+  impactScore: number;
+}
+
 export function computeImpactScore(report: Pick<AfterActionReport,
   'lwbsDuringThreat' | 'medivacsDuringThreat' | 'divertedDuringThreat' |
   'durationMinutes' | 'devicesCompromised'

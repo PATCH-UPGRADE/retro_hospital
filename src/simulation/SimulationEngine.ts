@@ -17,7 +17,7 @@ import { DeviceManager } from './devices/DeviceManager';
 import { DeviceBrokerClient, type BrokerStatus } from './devices/DeviceBrokerClient';
 import { CyberThreatManager, ActiveThreat } from './cyber/CyberThreatManager';
 import { AfterActionCollector } from './cyber/AfterActionCollector';
-import type { AfterActionReport } from './cyber/AfterActionReport';
+import type { ExerciseSummaryReport } from './cyber/AfterActionReport';
 import { DowntimeManager } from './downtime/DowntimeManager';
 import { ExerciseRunner } from './exercise/ExerciseRunner';
 import { EXERCISES } from './exercise/ExerciseScenarios';
@@ -159,16 +159,31 @@ export class SimulationEngine {
         }
       }
 
-      const report = this.afterActionCollector.onThreatResolved(
+      this.afterActionCollector.onThreatResolved(
         data.scenarioId,
         data.resolvedAt,
         data.affectedDeviceIds.length,
         segments,
         ehrModules,
       );
+    });
 
-      if (report) {
-        this.eventBus.emit('afteraction:report_ready', report);
+    // Exercise lifecycle → after-action collector
+    this.eventBus.on('exercise:started', (data: { exerciseId: string }) => {
+      const exercise = EXERCISES.find((e) => e.id === data.exerciseId);
+      if (exercise) {
+        this.afterActionCollector.beginExercise(
+          exercise.id,
+          exercise.name,
+          this.clock.elapsed,
+        );
+      }
+    });
+
+    this.eventBus.on('exercise:completed', (_data: { exerciseId: string; history: unknown[] }) => {
+      const summary = this.afterActionCollector.finalizeExercise(this.clock.elapsed);
+      if (summary) {
+        this.eventBus.emit('afteraction:exercise_report_ready', summary);
       }
     });
 
@@ -523,12 +538,8 @@ export class SimulationEngine {
     return this.cyberThreatManager.getActiveThreats();
   }
 
-  getAfterActionReports(): AfterActionReport[] {
-    return this.afterActionCollector.getCompletedReports();
-  }
-
-  getLatestAfterActionReport(): AfterActionReport | null {
-    return this.afterActionCollector.getLatestReport();
+  getLatestExerciseSummary(): ExerciseSummaryReport | null {
+    return this.afterActionCollector.latestExerciseSummary;
   }
 
   getAffectedRoomIds(): Set<string> {
