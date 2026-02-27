@@ -320,6 +320,48 @@ export class CyberThreatManager {
     }
   }
 
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  getActiveThreatMap(): Map<string, ActiveThreat> { return this.activeThreats; }
+  getTamperedTelemetry(): Map<string, Partial<DeviceTelemetry>> { return this.tamperedTelemetry; }
+
+  restoreState(threats: Array<{
+    scenarioId: string;
+    affectedDeviceIds: string[];
+    affectedRoomIds: string[];
+    startTime: number;
+    remainingMinutes: number;
+  }>): void {
+    this.activeThreats.clear();
+    this.tamperedTelemetry.clear();
+
+    for (const saved of threats) {
+      const scenario = CYBER_SCENARIOS.find((s) => s.id === saved.scenarioId);
+      if (!scenario) continue;
+
+      const threat: ActiveThreat = {
+        scenario,
+        affectedDeviceIds: saved.affectedDeviceIds,
+        affectedRoomIds: new Set(saved.affectedRoomIds),
+        startTime: saved.startTime,
+        remainingMinutes: saved.remainingMinutes,
+        resolved: false,
+      };
+      this.activeThreats.set(saved.scenarioId, threat);
+
+      // Re-apply device compromise state
+      const isSoft = SOFT_COMPROMISE_SCENARIOS.has(saved.scenarioId);
+      const suppressAlarms = ALARM_SUPPRESSION_SCENARIOS.has(saved.scenarioId);
+      for (const deviceId of saved.affectedDeviceIds) {
+        const device = this.devices.get(deviceId);
+        if (!device) continue;
+        device.isCompromised = true;
+        if (suppressAlarms) device.alarmsSupressed = true;
+        if (isSoft) this.applyTamperedTelemetry(device, saved.scenarioId);
+      }
+    }
+  }
+
   private matchesTarget(device: MedicalDevice, targets: CyberTarget[]): boolean {
     for (const target of targets) {
       switch (target.mode) {

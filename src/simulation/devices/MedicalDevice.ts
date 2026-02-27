@@ -20,6 +20,19 @@ export function resetDeviceIds(): void {
   prefixCounters.clear();
 }
 
+/** Get current device prefix counter values (for save) */
+export function getDevicePrefixCounters(): Record<string, number> {
+  const result: Record<string, number> = {};
+  for (const [k, v] of prefixCounters) result[k] = v;
+  return result;
+}
+
+/** Set device prefix counter values (for load) */
+export function setDevicePrefixCounters(map: Record<string, number>): void {
+  prefixCounters.clear();
+  for (const [k, v] of Object.entries(map)) prefixCounters.set(k, v);
+}
+
 export class MedicalDevice extends Entity {
   readonly deviceType: DeviceType;
   readonly deviceSubType: string | null;
@@ -100,6 +113,11 @@ export class MedicalDevice extends Entity {
 
   transition(to: DeviceState): void {
     this.fsm.transition(to);
+  }
+
+  /** Set state directly without triggering callbacks (for save/load). */
+  forceState(to: DeviceState): void {
+    this.fsm.forceState(to);
   }
 
   override update(dt: number): void {

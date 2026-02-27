@@ -1841,4 +1841,54 @@ export class Scheduler {
   getORQueueLength(): number { return this.orQueue.length; }
   getICUQueueLength(): number { return this.icuQueue.length; }
   getOrderCount(): number { return this.orders.size; }
+
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  getQueues(): {
+    checkInQueue: string[];
+    triageQueue: string[];
+    waitingQueue: string[];
+    labQueue: string[];
+    erQueue: string[];
+    orQueue: string[];
+    icuQueue: string[];
+  } {
+    return {
+      checkInQueue: [...this.checkInQueue],
+      triageQueue: [...this.triageQueue],
+      waitingQueue: [...this.waitingQueue],
+      labQueue: [...this.labQueue],
+      erQueue: [...this.erQueue],
+      orQueue: [...this.orQueue],
+      icuQueue: [...this.icuQueue],
+    };
+  }
+
+  getOrders(): Map<string, Order> { return this.orders; }
+  getDischargingSetUp(): Set<string> { return this.dischargingSetUp; }
+  getFallbackRetries(): Map<string, number> { return this.fallbackRetries; }
+
+  restoreQueues(data: {
+    checkInQueue: string[];
+    triageQueue: string[];
+    waitingQueue: string[];
+    labQueue: string[];
+    erQueue: string[];
+    orQueue: string[];
+    icuQueue: string[];
+    orders: Map<string, Order>;
+    dischargingSetUp: Set<string>;
+    fallbackRetries: Map<string, number>;
+  }): void {
+    this.checkInQueue = data.checkInQueue;
+    this.triageQueue = data.triageQueue;
+    this.waitingQueue = data.waitingQueue;
+    this.labQueue = data.labQueue;
+    this.erQueue = data.erQueue;
+    this.orQueue = data.orQueue;
+    this.icuQueue = data.icuQueue;
+    this.orders = data.orders;
+    this.dischargingSetUp = data.dischargingSetUp;
+    this.fallbackRetries = data.fallbackRetries;
+  }
 }

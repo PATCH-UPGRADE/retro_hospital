@@ -134,6 +134,13 @@ export abstract class Person<S extends string> extends Entity {
     return stillMoving;
   }
 
+  /** Set state directly without triggering callbacks (for save/load). */
+  forceState(state: S): void {
+    this.path = [];
+    this.pathIndex = 0;
+    this.fsm.forceState(state);
+  }
+
   override update(dt: number): void {
     this.fsm.update(dt);
   }

@@ -81,6 +81,22 @@ export class HospitalNetwork {
     this.reset();
   }
 
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  getSegmentStates(): Record<string, NetworkSegmentState> {
+    const result: Record<string, NetworkSegmentState> = {};
+    for (const [k, v] of this.segmentStates) result[k] = v;
+    return result;
+  }
+
+  restoreState(mode: 'flat' | 'segmented', states: Record<string, NetworkSegmentState>): void {
+    this.mode = mode;
+    this.segmentStates.clear();
+    for (const [k, v] of Object.entries(states)) {
+      this.segmentStates.set(k as VLANSegmentId | 'all', v);
+    }
+  }
+
   private severityOf(state: NetworkSegmentState): number {
     return state === 'offline' ? 2 : state === 'degraded' ? 1 : 0;
   }

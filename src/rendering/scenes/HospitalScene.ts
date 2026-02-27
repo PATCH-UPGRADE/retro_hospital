@@ -1,5 +1,10 @@
 import Phaser from 'phaser';
 import { SimulationEngine } from '../../simulation/SimulationEngine';
+import { deserialize } from '../../simulation/persistence/SaveManager';
+import { resetEntityIds } from '../../simulation/entities/Entity';
+import { resetOrderIds } from '../../simulation/medical/Order';
+import { resetDeviceIds } from '../../simulation/devices/MedicalDevice';
+import type { SaveFile } from '../../simulation/persistence/SaveTypes';
 import { TilemapRenderer } from '../map/TilemapRenderer';
 import { PersonSprite } from '../sprites/PersonSprite';
 import { DeviceSprite } from '../sprites/DeviceSprite';
@@ -29,7 +34,17 @@ export class HospitalScene extends Phaser.Scene {
   }
 
   create(): void {
-    this.sim = new SimulationEngine();
+    // Check for save data to load
+    const saveData = this.registry.get('loadSaveData') as SaveFile | undefined;
+    if (saveData) {
+      this.registry.remove('loadSaveData');
+      resetEntityIds();
+      resetOrderIds();
+      resetDeviceIds();
+      this.sim = deserialize(saveData);
+    } else {
+      this.sim = new SimulationEngine();
+    }
 
     // Make sim accessible to UI scene
     this.registry.set('sim', this.sim);
@@ -98,11 +113,24 @@ export class HospitalScene extends Phaser.Scene {
 
     // Audio manager
     this.audioManager = new AudioManager();
-    this.audioManager.init(this.sim.eventBus);
+    this.audioManager.init(this.sim.eventBus, this.registry);
     this.registry.set('audioManager', this.audioManager);
+
+    // Apply volume prefs from menu
+    const musicVol = this.registry.get('menuMusicVolume');
+    const sfxVol = this.registry.get('menuSfxVolume');
+    if (musicVol !== undefined) this.audioManager.setMusicVolume(musicVol);
+    if (sfxVol !== undefined) this.audioManager.setSfxVolume(sfxVol);
 
     // Start simulation at 1x
     this.sim.setSpeed(1);
+
+    // Auto-start exercise if selected from menu
+    const exerciseId = this.registry.get('startExerciseId');
+    if (exerciseId) {
+      this.registry.remove('startExerciseId');
+      this.sim.startExercise(exerciseId);
+    }
 
     // Launch UI scene in parallel
     this.scene.launch('UIScene');

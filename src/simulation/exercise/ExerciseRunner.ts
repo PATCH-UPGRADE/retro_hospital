@@ -221,4 +221,54 @@ export class ExerciseRunner {
     if (!this.exercise) return { current: 0, total: 0 };
     return { current: this.visitedInjectIds.length, total: this.exercise.injects.length };
   }
+
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  getSerializableState(): {
+    state: ExerciseState;
+    exerciseId: string | null;
+    nextInjectId: string | null;
+    visitedInjectIds: string[];
+    startTime: number;
+    savedSpeed: number;
+    history: InjectHistoryEntry[];
+  } {
+    return {
+      state: this._state,
+      exerciseId: this.exercise?.id ?? null,
+      nextInjectId: this._nextInjectId,
+      visitedInjectIds: [...this.visitedInjectIds],
+      startTime: this.startTime,
+      savedSpeed: this.savedSpeed,
+      history: [...this.history],
+    };
+  }
+
+  restoreState(
+    data: {
+      state: ExerciseState;
+      exerciseId: string | null;
+      nextInjectId: string | null;
+      visitedInjectIds: string[];
+      startTime: number;
+      savedSpeed: number;
+      history: InjectHistoryEntry[];
+    },
+    exercises: TabletopExercise[],
+  ): void {
+    this._state = data.state;
+    this._nextInjectId = data.nextInjectId;
+    this.visitedInjectIds = data.visitedInjectIds;
+    this.startTime = data.startTime;
+    this.savedSpeed = data.savedSpeed as TimeSpeed;
+    this.history = data.history;
+    this.pendingInject = null;
+
+    if (data.exerciseId) {
+      this.exercise = exercises.find((e) => e.id === data.exerciseId) ?? null;
+      if (this.exercise) {
+        this.sortedInjects = [...this.exercise.injects].sort((a, b) => a.order - b.order);
+      }
+    }
+  }
 }

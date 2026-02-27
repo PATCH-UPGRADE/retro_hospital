@@ -60,4 +60,10 @@ export class GameClock {
   get displayString(): string {
     return `Day ${this.day + 1} ${this.timeString}`;
   }
+
+  /** Restore clock state from a save file. */
+  restore(totalMinutes: number, speed: TimeSpeed): void {
+    this.totalMinutes = totalMinutes;
+    this.speed = speed;
+  }
 }

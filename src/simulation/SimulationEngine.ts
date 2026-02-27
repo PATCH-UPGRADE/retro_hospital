@@ -210,6 +210,11 @@ export class SimulationEngine {
       this.surgeManager.recordMedivac();
     });
 
+    // Record test diversions in surge metrics
+    this.eventBus.on('patient:test_diverted', () => {
+      this.surgeManager.recordTestDiverted();
+    });
+
     // Initialize pathfinder with hallway-only grid so paths use corridors
     this.pathfinder.setGrid(this.map.getPathfindingGrid());
 
@@ -623,6 +628,7 @@ export class SimulationEngine {
       lwbsCount: this.surgeManager.lwbsCount,
       divertedCount: this.surgeManager.divertedCount,
       medivacCount: this.surgeManager.medivacCount,
+      testDivertedCount: this.surgeManager.testDivertedCount,
       totalDischarged: this.dischargedCount,
     };
   }
@@ -724,6 +730,39 @@ export class SimulationEngine {
 
   makeExerciseChoice(choiceId: string | null): void {
     this.exerciseRunner.selectChoice(choiceId);
+  }
+
+  // ── Save/Load support ──────────────────────────────────────────────────
+
+  getDischargedCount(): number { return this.dischargedCount; }
+  getArrivalAccumulator(): number { return this.arrivalAccumulator; }
+  getLastHour(): number { return this.lastHour; }
+  getMedicationsDispensedWindow(): number { return this.medicationsDispensedWindow; }
+
+  restoreCounters(data: {
+    dischargedCount: number;
+    arrivalAccumulator: number;
+    lastHour: number;
+    medicationsDispensedWindow: number;
+  }): void {
+    this.dischargedCount = data.dischargedCount;
+    this.arrivalAccumulator = data.arrivalAccumulator;
+    this.lastHour = data.lastHour;
+    this.medicationsDispensedWindow = data.medicationsDispensedWindow;
+  }
+
+  /** Register a person entity into the people map (for load). */
+  registerPerson(person: Person<any>, type: string): void {
+    this.people.set(person.id, { person, type });
+  }
+
+  /** Remove all current patients (for load — will reconstruct from save). */
+  clearPatients(): void {
+    for (const id of this.patients.keys()) {
+      this.people.delete(id);
+      this.scheduler.removePatient(id);
+    }
+    this.patients.clear();
   }
 
   private registerCommands(): void {

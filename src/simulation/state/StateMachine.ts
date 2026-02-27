@@ -41,4 +41,9 @@ export class StateMachine<S extends string, C> {
     const state = this.states.get(this.current);
     state?.onUpdate?.(this.context, dt);
   }
+
+  /** Set current state directly without triggering callbacks (for save/load). */
+  forceState(to: S): void {
+    this.current = to;
+  }
 }

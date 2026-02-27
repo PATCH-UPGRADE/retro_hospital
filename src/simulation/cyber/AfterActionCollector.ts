@@ -17,6 +17,7 @@ interface ThreatSnapshot {
   lwbsAtStart: number;
   medivacAtStart: number;
   divertedAtStart: number;
+  testDivertedAtStart: number;
   fallbacksUsedAtStart: number;
   fallbackFailuresAtStart: number;
 }
@@ -28,6 +29,7 @@ interface ExerciseSnapshot {
   lwbsAtStart: number;
   medivacAtStart: number;
   divertedAtStart: number;
+  testDivertedAtStart: number;
   fallbacksUsedAtStart: number;
   fallbackFailuresAtStart: number;
 }
@@ -39,6 +41,7 @@ export class AfterActionCollector {
   private lwbsTotal = 0;
   private medivacTotal = 0;
   private divertedTotal = 0;
+  private testDivertedTotal = 0;
   private fallbacksUsedTotal = 0;
   private fallbackFailuresTotal = 0;
 
@@ -58,6 +61,7 @@ export class AfterActionCollector {
     this.eventBus.on('patient:lwbs', () => { this.lwbsTotal++; });
     this.eventBus.on('patient:medivac', () => { this.medivacTotal++; });
     this.eventBus.on('patient:diverted', () => { this.divertedTotal++; });
+    this.eventBus.on('patient:test_diverted', () => { this.testDivertedTotal++; });
     this.eventBus.on('downtime:fallback_used', () => { this.fallbacksUsedTotal++; });
     this.eventBus.on('downtime:fallback_failed', () => { this.fallbackFailuresTotal++; });
   }
@@ -83,6 +87,7 @@ export class AfterActionCollector {
       lwbsAtStart: this.lwbsTotal,
       medivacAtStart: this.medivacTotal,
       divertedAtStart: this.divertedTotal,
+      testDivertedAtStart: this.testDivertedTotal,
       fallbacksUsedAtStart: this.fallbacksUsedTotal,
       fallbackFailuresAtStart: this.fallbackFailuresTotal,
     };
@@ -98,6 +103,7 @@ export class AfterActionCollector {
     const lwbs = this.lwbsTotal - snap.lwbsAtStart;
     const medivacs = this.medivacTotal - snap.medivacAtStart;
     const diverted = this.divertedTotal - snap.divertedAtStart;
+    const testDiverted = this.testDivertedTotal - snap.testDivertedAtStart;
     const durationMinutes = completedAt - snap.startedAt;
     const fallbacksUsed = this.fallbacksUsedTotal - snap.fallbacksUsedAtStart;
     const fallbackFailures = this.fallbackFailuresTotal - snap.fallbackFailuresAtStart;
@@ -111,6 +117,7 @@ export class AfterActionCollector {
       lwbsDuringThreat: lwbs,
       medivacsDuringThreat: medivacs,
       divertedDuringThreat: diverted,
+      testDivertedDuringThreat: testDiverted,
       durationMinutes,
       devicesCompromised: totalDevicesCompromised,
     });
@@ -125,6 +132,7 @@ export class AfterActionCollector {
       lwbsDuringExercise: lwbs,
       medivacsDuringExercise: medivacs,
       divertedDuringExercise: diverted,
+      testDivertedDuringExercise: testDiverted,
       totalDevicesCompromised,
       fallbacksUsed,
       fallbackFailures,
@@ -151,9 +159,46 @@ export class AfterActionCollector {
       lwbsAtStart: this.lwbsTotal,
       medivacAtStart: this.medivacTotal,
       divertedAtStart: this.divertedTotal,
+      testDivertedAtStart: this.testDivertedTotal,
       fallbacksUsedAtStart: this.fallbacksUsedTotal,
       fallbackFailuresAtStart: this.fallbackFailuresTotal,
     });
+  }
+
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  getCounters(): {
+    lwbsTotal: number;
+    medivacTotal: number;
+    divertedTotal: number;
+    testDivertedTotal: number;
+    fallbacksUsedTotal: number;
+    fallbackFailuresTotal: number;
+  } {
+    return {
+      lwbsTotal: this.lwbsTotal,
+      medivacTotal: this.medivacTotal,
+      divertedTotal: this.divertedTotal,
+      testDivertedTotal: this.testDivertedTotal,
+      fallbacksUsedTotal: this.fallbacksUsedTotal,
+      fallbackFailuresTotal: this.fallbackFailuresTotal,
+    };
+  }
+
+  restoreState(data: {
+    lwbsTotal: number;
+    medivacTotal: number;
+    divertedTotal: number;
+    testDivertedTotal: number;
+    fallbacksUsedTotal: number;
+    fallbackFailuresTotal: number;
+  }): void {
+    this.lwbsTotal = data.lwbsTotal;
+    this.medivacTotal = data.medivacTotal;
+    this.divertedTotal = data.divertedTotal;
+    this.testDivertedTotal = data.testDivertedTotal;
+    this.fallbacksUsedTotal = data.fallbacksUsedTotal;
+    this.fallbackFailuresTotal = data.fallbackFailuresTotal;
   }
 
   /**

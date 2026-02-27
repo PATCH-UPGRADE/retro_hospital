@@ -20,3 +20,13 @@ export class Entity {
 export function resetEntityIds(): void {
   nextId = 1;
 }
+
+/** Get current entity ID counter value (for save) */
+export function getEntityIdCounter(): number {
+  return nextId;
+}
+
+/** Set entity ID counter value (for load) */
+export function setEntityIdCounter(n: number): void {
+  nextId = n;
+}

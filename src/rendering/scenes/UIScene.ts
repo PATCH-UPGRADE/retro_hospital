@@ -8,6 +8,12 @@ import { ReportOverlay } from '../ui/ReportOverlay';
 import { ExerciseOverlay } from '../ui/ExerciseOverlay';
 import { ExerciseStartPanel } from '../ui/ExerciseStartPanel';
 import { GAME_WIDTH, GAME_HEIGHT, UI_BAR_HEIGHT, PANEL_WIDTH, GRAPH_HEIGHT } from '../../config/GameConfig';
+import { SaveLoadOverlay } from '../ui/SaveLoadOverlay';
+import { deserialize } from '../../simulation/persistence/SaveManager';
+import { resetEntityIds } from '../../simulation/entities/Entity';
+import { resetOrderIds } from '../../simulation/medical/Order';
+import { resetDeviceIds } from '../../simulation/devices/MedicalDevice';
+import type { SaveFile } from '../../simulation/persistence/SaveTypes';
 import { CyberWipeEffect } from '../effects/CyberWipeEffect';
 
 export class UIScene extends Phaser.Scene {
@@ -23,6 +29,9 @@ export class UIScene extends Phaser.Scene {
   private reportOverlay!: ReportOverlay;
   private exerciseOverlay!: ExerciseOverlay;
   private exerciseStartPanel!: ExerciseStartPanel;
+  private saveLoadOverlay!: SaveLoadOverlay;
+  private saveBtn!: Phaser.GameObjects.Text;
+  private loadBtn!: Phaser.GameObjects.Text;
   private barBg!: Phaser.GameObjects.Rectangle;
   private statsUpdateCounter = 0;
   private lastSelectedId: string | null | undefined = undefined;
@@ -58,6 +67,36 @@ export class UIScene extends Phaser.Scene {
     this.reportOverlay = new ReportOverlay(this);
     this.exerciseOverlay = new ExerciseOverlay(this);
     this.exerciseStartPanel = new ExerciseStartPanel(this);
+    this.saveLoadOverlay = new SaveLoadOverlay(this);
+
+    // Save / Load buttons in top bar
+    this.saveBtn = this.add.text(170, 6, '[SAVE]', {
+      fontSize: '11px', fontFamily: 'monospace', color: '#6688aa',
+    }).setScrollFactor(0).setDepth(100).setInteractive({ useHandCursor: true });
+    this.saveBtn.on('pointerover', () => this.saveBtn.setColor('#aaccff'));
+    this.saveBtn.on('pointerout', () => this.saveBtn.setColor('#6688aa'));
+    this.saveBtn.on('pointerdown', () => {
+      if (!this.saveLoadOverlay.isVisible()) {
+        this.saveLoadOverlay.show('save');
+      }
+    });
+
+    this.loadBtn = this.add.text(220, 6, '[LOAD]', {
+      fontSize: '11px', fontFamily: 'monospace', color: '#6688aa',
+    }).setScrollFactor(0).setDepth(100).setInteractive({ useHandCursor: true });
+    this.loadBtn.on('pointerover', () => this.loadBtn.setColor('#aaccff'));
+    this.loadBtn.on('pointerout', () => this.loadBtn.setColor('#6688aa'));
+    this.loadBtn.on('pointerdown', () => {
+      if (!this.saveLoadOverlay.isVisible()) {
+        this.saveLoadOverlay.show('load', (data: SaveFile) => {
+          // Restart HospitalScene with save data
+          this.registry.set('loadSaveData', data);
+          this.scene.stop('UIScene');
+          this.scene.stop('HospitalScene');
+          this.scene.start('HospitalScene');
+        });
+      }
+    });
 
     // Stats display (top bar, right of clock controls) — 3 lines: counts, queues, alerts
     this.statsText = this.add.text(280, 6, '', {
@@ -236,7 +275,7 @@ export class UIScene extends Phaser.Scene {
 
       this.statsText.setText(
         `Patients: ${stats.totalPatients}  Check-in: ${stats.checkInQueue}  Triage: ${stats.triageQueue}  Waiting: ${stats.waitingPatients}  Occ: ${Math.round(stats.occupancyPct)}%  Discharged: ${stats.totalDischarged}\n` +
-        `Exam: ${stats.examRoomsOccupied}/${stats.examRoomsOccupied + stats.examRoomsAvailable}  Lab: ${stats.labQueue}  ER: ${stats.erQueue}  OR: ${stats.orQueue}  ICU: ${stats.icuQueue}  LWBS: ${stats.lwbsCount}  Diverted: ${stats.divertedCount}  Medivac: ${stats.medivacCount}\n` +
+        `Exam: ${stats.examRoomsOccupied}/${stats.examRoomsOccupied + stats.examRoomsAvailable}  Lab: ${stats.labQueue}  ER: ${stats.erQueue}  OR: ${stats.orQueue}  ICU: ${stats.icuQueue}  LWBS: ${stats.lwbsCount}  Diverted: ${stats.divertedCount}  Transferred: ${stats.testDivertedCount}  Medivac: ${stats.medivacCount}\n` +
         `${surgeTag}${cyberSuffix}`.trim(),
       );
     }

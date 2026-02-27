@@ -94,4 +94,17 @@ export class DowntimeManager {
 
   get fallbacksUsed(): number { return this._fallbacksUsed; }
   get fallbackFailures(): number { return this._fallbackFailures; }
+
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  restoreState(data: {
+    activeFallbacks: DowntimePathway[];
+    fallbacksUsed: number;
+    fallbackFailures: number;
+  }): void {
+    this.activeFallbacks.clear();
+    for (const fb of data.activeFallbacks) this.activeFallbacks.add(fb);
+    this._fallbacksUsed = data.fallbacksUsed;
+    this._fallbackFailures = data.fallbackFailures;
+  }
 }

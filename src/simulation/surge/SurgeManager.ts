@@ -56,6 +56,7 @@ export class SurgeManager {
   private _lwbsCount: number = 0;
   private _divertedCount: number = 0;
   private _medivacCount: number = 0;
+  private _testDivertedCount: number = 0;
 
   constructor(clinicalCapacity: number) {
     this.clinicalCapacity = clinicalCapacity;
@@ -90,8 +91,24 @@ export class SurgeManager {
   get lwbsCount(): number { return this._lwbsCount; }
   get divertedCount(): number { return this._divertedCount; }
   get medivacCount(): number { return this._medivacCount; }
+  get testDivertedCount(): number { return this._testDivertedCount; }
 
   recordLWBS(): void { this._lwbsCount++; }
   recordDiverted(): void { this._divertedCount++; }
   recordMedivac(): void { this._medivacCount++; }
+  recordTestDiverted(): void { this._testDivertedCount++; }
+
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  restoreState(data: {
+    lwbsCount: number;
+    divertedCount: number;
+    medivacCount: number;
+    testDivertedCount: number;
+  }): void {
+    this._lwbsCount = data.lwbsCount;
+    this._divertedCount = data.divertedCount;
+    this._medivacCount = data.medivacCount;
+    this._testDivertedCount = data.testDivertedCount;
+  }
 }

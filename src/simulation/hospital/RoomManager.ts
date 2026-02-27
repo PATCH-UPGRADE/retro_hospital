@@ -189,4 +189,40 @@ export class RoomManager {
         status: state.status,
       }));
   }
+
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  getRoomStates(): Array<{
+    roomId: string;
+    status: RoomStatus;
+    reservedForPatientId: string | null;
+    cleaningTimer: number;
+    maintenanceTimer: number;
+  }> {
+    return Array.from(this.rooms.entries()).map(([roomId, state]) => ({
+      roomId,
+      status: state.status,
+      reservedForPatientId: state.reservedForPatientId,
+      cleaningTimer: state.cleaningTimer,
+      maintenanceTimer: state.maintenanceTimer,
+    }));
+  }
+
+  restoreState(rooms: Array<{
+    roomId: string;
+    status: RoomStatus;
+    reservedForPatientId: string | null;
+    cleaningTimer: number;
+    maintenanceTimer: number;
+  }>): void {
+    for (const saved of rooms) {
+      const state = this.rooms.get(saved.roomId);
+      if (state) {
+        state.status = saved.status;
+        state.reservedForPatientId = saved.reservedForPatientId;
+        state.cleaningTimer = saved.cleaningTimer;
+        state.maintenanceTimer = saved.maintenanceTimer;
+      }
+    }
+  }
 }

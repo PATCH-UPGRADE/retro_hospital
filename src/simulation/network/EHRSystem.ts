@@ -73,6 +73,21 @@ export class EHRSystem {
     return Math.max(adtMult, cpoeMult);
   }
 
+  // ── Save/Load support ────────────────────────────────────────────────
+
+  getModuleStates(): Record<string, EHRModuleState> {
+    const result: Record<string, EHRModuleState> = {};
+    for (const [k, v] of this.moduleStates) result[k] = v;
+    return result;
+  }
+
+  restoreState(states: Record<string, EHRModuleState>): void {
+    this.moduleStates.clear();
+    for (const [k, v] of Object.entries(states)) {
+      this.moduleStates.set(k as EHRModuleName, v);
+    }
+  }
+
   /** Returns modules that are not online, for UI display */
   getDegradedModules(): { name: EHRModuleName; state: EHRModuleState }[] {
     const result: { name: EHRModuleName; state: EHRModuleState }[] = [];

@@ -52,3 +52,13 @@ export function createOrder(
 export function resetOrderIds(): void {
   nextOrderId = 1;
 }
+
+/** Get current order ID counter value (for save) */
+export function getOrderIdCounter(): number {
+  return nextOrderId;
+}
+
+/** Set order ID counter value (for load) */
+export function setOrderIdCounter(n: number): void {
+  nextOrderId = n;
+}
