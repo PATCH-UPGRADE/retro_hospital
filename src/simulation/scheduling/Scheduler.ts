@@ -66,6 +66,14 @@ export class Scheduler {
   private onFallbackFailed: () => void = () => {};
   /** Per-patient retry count for fallback failures */
   private fallbackRetries: Map<string, number> = new Map();
+  /** Patients already flagged by the stuck-patient watchdog (log once, not every tick) */
+  private stuckWarned: Set<string> = new Set();
+  /** Doctors already flagged by the stuck-doctor watchdog (log once, not every tick) */
+  private stuckDoctorWarned: Set<string> = new Set();
+  /** Game-minutes threshold before a patient is considered stuck (24 hours) */
+  private static readonly STUCK_THRESHOLD = 1440;
+  /** Game-minutes threshold before a doctor is considered stuck (1 hour) */
+  private static readonly DOCTOR_STUCK_THRESHOLD = 60;
 
   constructor(map: HospitalMap, pathfinder: Pathfinder, eventBus: EventBus, roomManager: RoomManager, entranceTile?: PathPoint, deviceManager?: DeviceManager) {
     this.map = map;
@@ -120,6 +128,11 @@ export class Scheduler {
     this.checkInQueue.push(patient.id);
   }
 
+  /** Register a patient without queuing for check-in (for tests / mid-workflow injection). */
+  registerPatient(patient: Patient): void {
+    this.patients.set(patient.id, patient);
+  }
+
   addDoctor(doctor: Doctor): void { this.doctors.set(doctor.id, doctor); }
   addNurse(nurse: Nurse): void { this.nurses.set(nurse.id, nurse); }
   addReceptionist(receptionist: Receptionist): void { this.receptionists.set(receptionist.id, receptionist); }
@@ -127,6 +140,7 @@ export class Scheduler {
 
   removePatient(id: string): void {
     this.patients.delete(id);
+    this.stuckWarned.delete(id);
     this.checkInQueue = this.checkInQueue.filter((pid) => pid !== id);
     this.triageQueue = this.triageQueue.filter((pid) => pid !== id);
     this.waitingQueue = this.waitingQueue.filter((pid) => pid !== id);
@@ -138,9 +152,13 @@ export class Scheduler {
     for (const [orderId, order] of this.orders) {
       if (order.patientId === id) this.orders.delete(orderId);
     }
-    // Clean up doctor references
+    // Clean up doctor references — recover doctors actively treating this patient
     for (const doctor of this.doctors.values()) {
-      doctor.removePatient(id);
+      if (doctor.currentPatientId === id) {
+        this.releaseDoctor(doctor, id);
+      } else {
+        doctor.removePatient(id);
+      }
     }
   }
 
@@ -166,6 +184,11 @@ export class Scheduler {
     await this.processDischarges();
     this.processLWBS();
     this.processMedivacs(dt);
+    this.processTestDiversions();
+    this.processORDiversions();
+    this.watchdogStuckPatients();
+    this.recoverOrphanedDoctors();
+    this.watchdogStuckDoctors();
     this.roomManager.update(dt);
   }
 
@@ -196,7 +219,15 @@ export class Scheduler {
   /** Game-minutes a blocked severe patient waits before medivac transfer */
   private static readonly MEDIVAC_THRESHOLD = 15;
   /** States where a blocked severe patient can be medivaced */
-  private static readonly MEDIVAC_STATES = new Set(['WaitingForRoom', 'WaitingForTest']);
+  private static readonly MEDIVAC_STATES = new Set(['WaitingForRoom', 'WaitingForTest', 'WaitingForOR']);
+
+  /** Game-minutes a non-severe patient waits before diversion to another facility */
+  private static readonly TEST_DIVERSION_THRESHOLD = 60;
+  /** States where test diversion applies — covers the full diagnostic pipeline bottleneck */
+  private static readonly TEST_DIVERSION_STATES = new Set(['WaitingForTest', 'WaitingForResults']);
+
+  /** Game-minutes a non-severe patient waits for OR before diversion to another facility */
+  private static readonly OR_DIVERSION_THRESHOLD = 120;
 
   private processLWBS(): void {
     for (const patient of this.patients.values()) {
@@ -240,17 +271,19 @@ export class Scheduler {
       // Release room
       this.releasePatientRoom(patient);
 
-      // Free doctor
+      // Free doctor (only yank to Idle if still actively working on THIS patient)
       if (patient.assignedDoctorId) {
         const doctor = this.doctors.get(patient.assignedDoctorId);
         if (doctor) {
-          doctor.removePatient(patient.id);
-          this.freeDoctorFromRoom(doctor);
-          if (doctor.state !== 'Idle' && doctor.state !== 'OffShift') {
-            doctor.transition('Idle');
+          if (doctor.currentPatientId === patient.id) {
+            this.releaseDoctor(doctor, patient.id, patient);
+          } else {
+            doctor.removePatient(patient.id);
+            patient.assignedDoctorId = null;
           }
+        } else {
+          patient.assignedDoctorId = null;
         }
-        patient.assignedDoctorId = null;
       }
 
       // Release devices from pending orders + free technicians
@@ -298,6 +331,219 @@ export class Scheduler {
       // Transition to Discharging — reuses existing discharge-walk-to-exit flow
       patient.transition('Discharging');
       this.eventBus.emit('patient:medivac', { patientId: patient.id, severity: patient.severity });
+    }
+  }
+
+  // ── Test Diversion (non-severe patients waiting too long for diagnostics) ──
+
+  /**
+   * After 30 game-minutes of cumulative waiting in the diagnostic pipeline
+   * (WaitingForTest or WaitingForResults), non-severe patients are diverted
+   * to another facility. This prevents exam room gridlock after cyber events
+   * resolve — both the serial lab queue and the doctor review backlog can
+   * trap patients for hours.
+   *
+   * Severe patients are excluded (they use the medivac path instead).
+   */
+  private processTestDiversions(): void {
+    for (const patient of this.patients.values()) {
+      if (!Scheduler.TEST_DIVERSION_STATES.has(patient.state)) continue;
+      if (patient.severity === 'severe') continue;
+      if (patient.waitTime < Scheduler.TEST_DIVERSION_THRESHOLD) continue;
+
+      // Release room
+      this.releasePatientRoom(patient);
+
+      // Free doctor (only yank to Idle if still actively working on THIS patient)
+      if (patient.assignedDoctorId) {
+        const doctor = this.doctors.get(patient.assignedDoctorId);
+        if (doctor) {
+          if (doctor.currentPatientId === patient.id) {
+            this.releaseDoctor(doctor, patient.id, patient);
+          } else {
+            doctor.removePatient(patient.id);
+            patient.assignedDoctorId = null;
+          }
+        } else {
+          patient.assignedDoctorId = null;
+        }
+      }
+
+      // Release devices from pending orders + free technicians
+      for (const order of patient.pendingOrders) {
+        if (order.deviceId && this.deviceManager) {
+          this.deviceManager.release(order.deviceId);
+        }
+        if (order.technicianId) {
+          const tech = this.technicians.get(order.technicianId);
+          if (tech) {
+            tech.assignedOrderId = null;
+            tech.transition('Idle');
+          }
+        }
+      }
+
+      // Release therapeutic device (e.g. infusion pump)
+      if (patient.assignedDeviceId && this.deviceManager) {
+        this.deviceManager.release(patient.assignedDeviceId);
+        patient.assignedDeviceId = null;
+      }
+
+      // Free nurse
+      if (patient.assignedNurseId) {
+        const nurse = this.nurses.get(patient.assignedNurseId);
+        if (nurse) {
+          nurse.assignedPatientId = null;
+          if (nurse.state !== 'Idle' && nurse.state !== 'OffShift') {
+            nurse.transition('Idle');
+          }
+        }
+        patient.assignedNurseId = null;
+      }
+
+      // Remove from all queues
+      this.labQueue = this.labQueue.filter((id) => id !== patient.id);
+      this.waitingQueue = this.waitingQueue.filter((id) => id !== patient.id);
+      this.erQueue = this.erQueue.filter((id) => id !== patient.id);
+      this.orQueue = this.orQueue.filter((id) => id !== patient.id);
+
+      // Remove from waiting room occupancy
+      const waitingRoom = this.map.getRoomsByType(RoomType.WaitingRoom)[0];
+      waitingRoom?.removeOccupant(patient.id);
+
+      // Transition to Discharging — reuses existing discharge-walk-to-exit flow
+      patient.transition('Discharging');
+      this.eventBus.emit('patient:test_diverted', { patientId: patient.id, severity: patient.severity });
+    }
+  }
+
+  // ── OR Diversion (non-severe patients waiting too long for surgery) ──────
+
+  /**
+   * After 120 game-minutes (2 hours) in WaitingForOR, non-severe patients
+   * are diverted to another facility. OR waits are naturally longer than lab
+   * waits, so the threshold is higher than TEST_DIVERSION_THRESHOLD.
+   * Severe patients use the medivac path instead.
+   */
+  private processORDiversions(): void {
+    for (const patient of this.patients.values()) {
+      if (patient.state !== 'WaitingForOR') continue;
+      if (patient.severity === 'severe') continue;
+      if (patient.waitTime < Scheduler.OR_DIVERSION_THRESHOLD) continue;
+
+      // Release room (waiting room occupancy)
+      const waitingRoom = this.map.getRoomsByType(RoomType.WaitingRoom)[0];
+      waitingRoom?.removeOccupant(patient.id);
+      patient.roomId = null;
+
+      // Remove from OR queue
+      this.orQueue = this.orQueue.filter((id) => id !== patient.id);
+
+      // Free any assigned doctor before diverting
+      if (patient.assignedDoctorId) {
+        const doctor = this.doctors.get(patient.assignedDoctorId);
+        if (doctor) {
+          if (doctor.currentPatientId === patient.id) {
+            this.releaseDoctor(doctor, patient.id, patient);
+          } else {
+            doctor.removePatient(patient.id);
+            patient.assignedDoctorId = null;
+          }
+        } else {
+          patient.assignedDoctorId = null;
+        }
+      }
+
+      patient.isBlocked = false;
+      patient.transition('Discharging');
+      this.eventBus.emit('patient:or_diverted', { patientId: patient.id, severity: patient.severity });
+    }
+  }
+
+  // ── Watchdog: detect patients stuck beyond 8 game-hours ─────────────────
+
+  private watchdogStuckPatients(): void {
+    for (const patient of this.patients.values()) {
+      if (patient.state === 'Discharging' || patient.state === 'Discharged') continue;
+      if (patient.totalTime < Scheduler.STUCK_THRESHOLD) continue;
+      if (this.stuckWarned.has(patient.id)) continue;
+
+      this.stuckWarned.add(patient.id);
+      const hours = (patient.totalTime / 60).toFixed(1);
+      const doctor = patient.assignedDoctorId ? this.doctors.get(patient.assignedDoctorId) : null;
+      const doctorInfo = doctor
+        ? `${doctor.id}(state=${doctor.state}, currentPt=${doctor.currentPatientId ?? 'none'})`
+        : (patient.assignedDoctorId ?? 'none');
+      console.warn(
+        `[STUCK] ${patient.id} "${patient.name}" — ${hours}h in hospital, ` +
+        `state=${patient.state}, severity=${patient.severity}, ` +
+        `room=${patient.roomId ?? 'none'}, assignedRoom=${patient.assignedRoomId ?? 'none'}, ` +
+        `doctor=${doctorInfo}, nurse=${patient.assignedNurseId ?? 'none'}, ` +
+        `orders=${patient.pendingOrders.length} (${patient.pendingOrders.map(o => `${o.testType}:${o.status}`).join(', ')}), ` +
+        `isBlocked=${patient.isBlocked}, isMoving=${patient.isMoving}, ` +
+        `actionTimer=${patient.actionTimer.toFixed(1)}/${patient.actionDuration.toFixed(1)}`,
+      );
+    }
+  }
+
+  // ── Orphaned doctor recovery ────────────────────────────────────────────
+
+  /** Active-care states where a doctor should have a living patient */
+  private static readonly DOCTOR_ACTIVE_STATES = new Set([
+    'MovingToPatient', 'Examining', 'ReviewingResults', 'Treating', 'Stabilizing',
+  ]);
+
+  /**
+   * Safety net: recover doctors stuck in active-care states whose patient has
+   * disappeared, been discharged, or been reassigned to another doctor.
+   * Runs once per tick after all processing steps.
+   */
+  private recoverOrphanedDoctors(): void {
+    for (const doctor of this.doctors.values()) {
+      if (!Scheduler.DOCTOR_ACTIVE_STATES.has(doctor.state)) continue;
+
+      // MovingToPatient: only recover once movement is complete (otherwise path is still running)
+      if (doctor.state === 'MovingToPatient' && doctor.isMoving) continue;
+
+      const patient = doctor.currentPatientId ? this.patients.get(doctor.currentPatientId) : null;
+
+      if (patient) {
+        // Patient gone to discharge → orphaned
+        if (patient.state === 'Discharged' || patient.state === 'Discharging') {
+          // Fall through to recovery
+        }
+        // Patient still assigned to this doctor → not orphaned
+        else if (patient.assignedDoctorId === doctor.id) {
+          continue;
+        }
+        // Patient reassigned to a different doctor (or unassigned) → orphaned
+      }
+      // else: patient doesn't exist → orphaned
+
+      // Doctor is orphaned — recover
+      this.releaseDoctor(doctor, doctor.currentPatientId ?? '');
+      this.stuckDoctorWarned.delete(doctor.id);
+    }
+  }
+
+  // ── Watchdog: detect doctors stuck beyond 60 game-minutes ──────────────
+
+  private watchdogStuckDoctors(): void {
+    for (const doctor of this.doctors.values()) {
+      // Skip non-active states, surgery (legitimately long), and movement states
+      // (actionTimer doesn't increment during MOVE — stale value from prior state)
+      if (doctor.state === 'Idle' || doctor.state === 'OnBreak' ||
+          doctor.state === 'OffShift' || doctor.state === 'MovingToIdle' ||
+          doctor.state === 'InSurgery' || doctor.state === 'MovingToPatient') continue;
+      if (doctor.actionTimer < Scheduler.DOCTOR_STUCK_THRESHOLD) continue;
+      if (this.stuckDoctorWarned.has(doctor.id)) continue;
+
+      this.stuckDoctorWarned.add(doctor.id);
+      const patient = doctor.currentPatientId ? this.patients.get(doctor.currentPatientId) : null;
+      console.warn(
+        `[STUCK-DOC] ${doctor.id} "${doctor.name}" — ${doctor.actionTimer.toFixed(0)}min in ${doctor.state}, ` +
+        `patient=${doctor.currentPatientId ?? 'none'} (exists=${!!patient}, state=${patient?.state ?? 'N/A'})`,
+      );
     }
   }
 
@@ -372,11 +618,14 @@ export class Scheduler {
             patient.transition('WaitingForRoom');
             this.waitingQueue.push(patient.id);
 
-            // Route ESI 3-5 patients to waiting room (ER patients skip waiting room)
+            // Teleport ESI 3-5 patients to waiting room (ER patients skip waiting room).
+            // WAIT states don't process movement, so we teleport instead of navigateTo.
             const waitRoom = this.map.getRoomsByType(RoomType.WaitingRoom)[0];
             if (waitRoom) {
+              patient.x = waitRoom.centerX;
+              patient.y = waitRoom.centerY;
+              patient.roomId = waitRoom.id;
               waitRoom.addOccupant(patient.id);
-              this.navigateTo(patient, waitRoom);
             }
             // Sort waiting queue by priority (lower = higher priority)
             this.waitingQueue.sort((a, b) => {
@@ -478,10 +727,7 @@ export class Scheduler {
             }
             this.releasePatientRoom(patient);
             // Free doctor
-            doctor.currentPatientId = null;
-            this.freeDoctorFromRoom(doctor);
-            doctor.removePatient(patient.id);
-            doctor.transition('Idle');
+            this.releaseDoctor(doctor, patient.id, patient);
             // Route patient to first order's target room
             const firstOrder = patient.pendingOrders[0];
             const targetRoom = firstOrder.targetRoomId ? this.map.getRoom(firstOrder.targetRoomId) : null;
@@ -519,12 +765,77 @@ export class Scheduler {
     for (const doctor of this.doctors.values()) {
       if (doctor.state === 'MovingToPatient' && !doctor.isMoving && doctor.currentPatientId) {
         const patient = this.patients.get(doctor.currentPatientId);
-        if (patient && patient.state === 'InERBay' && patient.actionTimer === 0) {
+        if (patient && patient.state === 'InERBay') {
           const stabilizeDuration = randBetween(30, 60);
           patient.resetAction(stabilizeDuration);
           doctor.resetAction(stabilizeDuration);
           doctor.transition('Stabilizing');
         }
+      }
+    }
+
+    // Safety net: detect orphaned InERBay patients whose doctor was yanked away.
+    // If a patient has completed their action but no doctor is Stabilizing them,
+    // find any idle doctor to continue their care.
+    for (const patient of this.patients.values()) {
+      if (patient.state !== 'InERBay' || !patient.isActionComplete()) continue;
+      // Check if any doctor is currently Stabilizing this patient
+      const hasStabilizingDoctor = Array.from(this.doctors.values()).some(
+        (d) => d.state === 'Stabilizing' && d.currentPatientId === patient.id,
+      );
+      if (hasStabilizingDoctor) continue;
+
+      // Orphaned — find an idle doctor to process the completed stabilization
+      let doctor = Array.from(this.doctors.values()).find(
+        (d) => d.isAvailable && d.specialty === 'Emergency',
+      );
+      if (!doctor) {
+        doctor = Array.from(this.doctors.values()).find((d) => d.isAvailable);
+      }
+      if (!doctor) continue;
+
+      // Assign the doctor and process the completed stabilization
+      doctor.currentPatientId = patient.id;
+      doctor.addPatient(patient.id);
+      patient.assignedDoctorId = doctor.id;
+      if (patient.assignedRoomId) {
+        doctor.assignedRoomId = patient.assignedRoomId;
+      }
+
+      // Check if ER patient needs diagnostic tests (same logic as normal completion)
+      const complaint = patient.complaint ? COMPLAINTS[patient.complaint] : null;
+      const requiredTests = complaint?.requiredTests ?? [];
+      if (requiredTests.length > 0 && patient.pendingOrders.length === 0) {
+        for (const testType of requiredTests) {
+          const order = createOrder(patient.id, doctor.id, testType, 0);
+          const testDef = TEST_DEFINITIONS[testType];
+          const targetRoomType = testDef.location === 'imaging' ? RoomType.Imaging : RoomType.Lab;
+          const targetRooms = this.map.getRoomsByType(targetRoomType);
+          if (targetRooms.length > 0) {
+            order.targetRoomId = targetRooms[0].id;
+          } else {
+            const labRooms = this.map.getRoomsByType(RoomType.Lab);
+            if (labRooms.length > 0) order.targetRoomId = labRooms[0].id;
+          }
+          order.status = 'PatientEnRoute';
+          this.orders.set(order.id, order);
+          patient.pendingOrders.push(order);
+        }
+        if (patient.assignedRoomId) {
+          const erRoom = this.map.getRoom(patient.assignedRoomId);
+          erRoom?.removeOccupant(doctor.id);
+        }
+        this.releasePatientRoom(patient);
+        this.releaseDoctor(doctor, patient.id, patient);
+        const firstOrder = patient.pendingOrders[0];
+        const targetRoom = firstOrder.targetRoomId ? this.map.getRoom(firstOrder.targetRoomId) : null;
+        if (targetRoom) {
+          patient.transition('MovingToLab');
+          await this.navigateTo(patient, targetRoom);
+          this.labQueue.push(patient.id);
+        }
+      } else {
+        await this.diagnoseAndTreat(patient, doctor);
       }
     }
 
@@ -677,10 +988,7 @@ export class Scheduler {
           patient.pendingOrders.push(order);
         }
         // Doctor goes idle to see other patients while tests run
-        doctor.currentPatientId = null;
-        doctor.removePatient(patient.id);
-        this.freeDoctorFromRoom(doctor);
-        doctor.transition('Idle');
+        this.releaseDoctor(doctor, patient.id);
       } else {
         // No tests needed — go straight to diagnosis + treatment
         await this.diagnoseAndTreat(patient, doctor);
@@ -1013,6 +1321,7 @@ export class Scheduler {
       // Path doctor to patient's exam room
       doctor.currentPatientId = patient.id;
       doctor.addPatient(patient.id);
+      patient.assignedDoctorId = doctor.id;
       const examRoom = patient.assignedRoomId ? this.map.getRoom(patient.assignedRoomId) : null;
       if (examRoom) {
         doctor.assignedRoomId = examRoom.id;
@@ -1065,11 +1374,7 @@ export class Scheduler {
           this.releasePatientRoom(patient);
 
           // Free the doctor
-          doctor.currentPatientId = null;
-          this.freeDoctorFromRoom(doctor);
-          doctor.removePatient(patient.id);
-          doctor.transition('Idle');
-          patient.assignedDoctorId = null;
+          this.releaseDoctor(doctor, patient.id, patient);
 
           // Route to ICU if needed, else pharmacy/discharge
           if (diagDef?.requiresICU) {
@@ -1131,12 +1436,14 @@ export class Scheduler {
       if (patient.assignedDoctorId) {
         const prevDoc = this.doctors.get(patient.assignedDoctorId);
         if (prevDoc) {
-          prevDoc.removePatient(patientId);
-          prevDoc.currentPatientId = null;
-          this.freeDoctorFromRoom(prevDoc);
-          if (prevDoc.state !== 'Idle' && prevDoc.state !== 'OffShift') {
-            prevDoc.transition('Idle');
+          if (prevDoc.currentPatientId === patient.id) {
+            this.releaseDoctor(prevDoc, patient.id, patient);
+          } else {
+            prevDoc.removePatient(patient.id);
+            patient.assignedDoctorId = null;
           }
+        } else {
+          patient.assignedDoctorId = null;
         }
       }
 
@@ -1163,6 +1470,14 @@ export class Scheduler {
     }
 
     this.orQueue = this.orQueue.filter((id) => !toRemove.includes(id));
+
+    // Mark remaining WaitingForOR patients as blocked so medivac timer ticks
+    for (const patientId of this.orQueue) {
+      const patient = this.patients.get(patientId);
+      if (patient && patient.state === 'WaitingForOR') {
+        patient.isBlocked = true;
+      }
+    }
   }
 
   // ── Step 11: Pharmacy ───────────────────────────────────────────────────
@@ -1335,17 +1650,19 @@ export class Scheduler {
       // Release any room
       this.releasePatientRoom(patient);
 
-      // Free the doctor
+      // Free the doctor (only yank to Idle if still actively working on THIS patient)
       if (patient.assignedDoctorId) {
         const doctor = this.doctors.get(patient.assignedDoctorId);
         if (doctor) {
-          doctor.removePatient(patient.id);
-          this.freeDoctorFromRoom(doctor);
-          if (doctor.state === 'Treating') {
-            doctor.transition('Idle');
+          if (doctor.currentPatientId === patient.id) {
+            this.releaseDoctor(doctor, patient.id, patient);
+          } else {
+            doctor.removePatient(patient.id);
+            patient.assignedDoctorId = null;
           }
+        } else {
+          patient.assignedDoctorId = null;
         }
-        patient.assignedDoctorId = null;
       }
 
       const exitPath = await this.pathfinder.findPath(
@@ -1399,6 +1716,17 @@ export class Scheduler {
     patient.leaveRoom();
   }
 
+  private releaseDoctor(doctor: Doctor, patientId: string, patient?: Patient): void {
+    doctor.removePatient(patientId);
+    this.freeDoctorFromRoom(doctor);
+    if (doctor.state !== 'Idle' && doctor.state !== 'OffShift') {
+      doctor.transition('Idle');
+    }
+    if (patient) {
+      patient.assignedDoctorId = null;
+    }
+  }
+
   private freeDoctorFromRoom(doctor: Doctor): void {
     if (doctor.assignedRoomId) {
       const room = this.map.getRoom(doctor.assignedRoomId);
@@ -1427,20 +1755,18 @@ export class Scheduler {
         this.releasePatientRoom(patient);
 
         // Free the current doctor (surgery doc will be assigned by OR queue)
-        doctor.currentPatientId = null;
-        this.freeDoctorFromRoom(doctor);
-        doctor.removePatient(patient.id);
-        doctor.transition('Idle');
-        patient.assignedDoctorId = null;
+        this.releaseDoctor(doctor, patient.id, patient);
 
         patient.transition('WaitingForOR');
         this.orQueue.push(patient.id);
-        // Navigate patient to waiting room so they physically vacate the exam room.
-        // Without this, the released exam room is immediately re-assignable but the
-        // patient is still standing on its tile, causing double occupancy.
+        // Teleport patient to waiting room so they physically vacate the exam room.
+        // WAIT states don't process movement (Patient.WAIT only increments waitTime),
+        // so navigateTo() would leave a dangling path that never completes.
         const waitRoomForOR = this.map.getRoomsByType(RoomType.WaitingRoom)[0];
         if (waitRoomForOR) {
-          await this.navigateTo(patient, waitRoomForOR);
+          patient.x = waitRoomForOR.centerX;
+          patient.y = waitRoomForOR.centerY;
+          patient.roomId = waitRoomForOR.id;
           waitRoomForOR.addOccupant(patient.id);
         }
         return;
@@ -1468,12 +1794,8 @@ export class Scheduler {
   }
 
   private async routeToPharmacy(patient: Patient, doctor: Doctor): Promise<void> {
-    // Remove doctor from room occupancy
-    this.freeDoctorFromRoom(doctor);
-    doctor.removePatient(patient.id);
-    doctor.currentPatientId = null;
-    doctor.transition('Idle');
-    patient.assignedDoctorId = null;
+    // Release doctor
+    this.releaseDoctor(doctor, patient.id, patient);
 
     // Release patient's room (starts cleaning timer) — patient is leaving for good
     this.releasePatientRoom(patient);
