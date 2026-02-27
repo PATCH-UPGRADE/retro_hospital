@@ -107,6 +107,22 @@ export class ExerciseOverlay {
     this._visible = true;
   }
 
+  /** Show a simple message (from show_message command). Auto-hides on Continue. */
+  showMessage(text: string): void {
+    this.onChoice = null;
+    this.titleText.setText('Message');
+    this.narrativeText.setText(text);
+
+    for (const btn of this.choiceButtons) {
+      btn.destroy();
+    }
+    this.choiceButtons = [];
+
+    this.continueBtn.setVisible(true);
+    this.container.setVisible(true);
+    this._visible = true;
+  }
+
   hide(): void {
     this.container.setVisible(false);
     this._visible = false;

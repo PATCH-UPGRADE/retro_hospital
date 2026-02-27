@@ -21,7 +21,9 @@ import type { ExerciseSummaryReport } from './cyber/AfterActionReport';
 import { DowntimeManager } from './downtime/DowntimeManager';
 import { ExerciseRunner } from './exercise/ExerciseRunner';
 import { EXERCISES } from './exercise/ExerciseScenarios';
-import type { ExerciseState, InjectEffect, TabletopExercise, ExerciseInject } from './exercise/ExerciseTypes';
+import { validateExerciseJSON } from './exercise/ExerciseSchema';
+import { CommandRegistry } from './exercise/CommandRegistry';
+import type { ExerciseState, TabletopExercise, ExerciseInject } from './exercise/ExerciseTypes';
 import { CYBER_SCENARIOS } from './cyber/CyberThreatScenario';
 import { SurgeManager, SurgeLevel, DIVERSION_CHANCE_BY_SEVERITY } from './surge/SurgeManager';
 import { HospitalNetwork } from './network/HospitalNetwork';
@@ -50,10 +52,12 @@ export class SimulationEngine {
   readonly afterActionCollector: AfterActionCollector;
   readonly downtimeManager: DowntimeManager;
   readonly exerciseRunner: ExerciseRunner;
+  readonly commandRegistry: CommandRegistry;
   readonly network: HospitalNetwork;
   readonly ehr: EHRSystem;
 
   private brokerClient: DeviceBrokerClient | null = null;
+  private customExercises: TabletopExercise[] = [];
 
   readonly patients: Map<string, Patient> = new Map();
   readonly doctors: Map<string, Doctor> = new Map();
@@ -117,13 +121,17 @@ export class SimulationEngine {
       () => this.downtimeManager.recordFallbackFailure(),
     );
 
+    // Command registry for exercise effects
+    this.commandRegistry = new CommandRegistry();
+    this.registerCommands();
+
     // Exercise runner for tabletop exercises
     this.exerciseRunner = new ExerciseRunner(this.eventBus);
     this.exerciseRunner.configure({
       setSpeed: (speed) => this.clock.setSpeed(speed),
       getSpeed: () => this.clock.currentSpeed,
       getElapsed: () => this.clock.elapsed,
-      applyEffect: (effect) => this.applyExerciseEffect(effect),
+      applyCommand: (cmd) => this.commandRegistry.execute(cmd.command, cmd.params),
     });
 
     // Clinical capacity: exam(8) + er(16) + or(8) + icu(8) = 40 beds
@@ -170,7 +178,7 @@ export class SimulationEngine {
 
     // Exercise lifecycle → after-action collector
     this.eventBus.on('exercise:started', (data: { exerciseId: string }) => {
-      const exercise = EXERCISES.find((e) => e.id === data.exerciseId);
+      const exercise = this.getAvailableExercises().find((e) => e.id === data.exerciseId);
       if (exercise) {
         this.afterActionCollector.beginExercise(
           exercise.id,
@@ -659,11 +667,48 @@ export class SimulationEngine {
   // ── Exercise support ─────────────────────────────────────────────────────
 
   getAvailableExercises(): TabletopExercise[] {
-    return EXERCISES;
+    return [...EXERCISES, ...this.customExercises];
+  }
+
+  /** IDs of built-in exercises (cannot be deleted) */
+  getBuiltInExerciseIds(): Set<string> {
+    return new Set(EXERCISES.map((e) => e.id));
+  }
+
+  addExercise(exercise: TabletopExercise): void {
+    const idx = this.customExercises.findIndex((e) => e.id === exercise.id);
+    if (idx >= 0) {
+      this.customExercises[idx] = exercise;
+    } else {
+      this.customExercises.push(exercise);
+    }
+  }
+
+  removeExercise(exerciseId: string): void {
+    // Cannot remove built-in exercises
+    if (EXERCISES.some((e) => e.id === exerciseId)) return;
+    this.customExercises = this.customExercises.filter((e) => e.id !== exerciseId);
+  }
+
+  importExercise(json: string): { success: true } | { success: false; error: string } {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(json);
+    } catch {
+      return { success: false, error: 'Invalid JSON' };
+    }
+
+    const result = validateExerciseJSON(parsed);
+    if (!result.valid) {
+      return { success: false, error: result.error };
+    }
+
+    this.addExercise(result.exercise);
+    return { success: true };
   }
 
   startExercise(exerciseId: string): void {
-    const exercise = EXERCISES.find((e) => e.id === exerciseId);
+    const exercise = this.getAvailableExercises().find((e) => e.id === exerciseId);
     if (exercise) {
       this.exerciseRunner.start(exercise);
     }
@@ -681,26 +726,135 @@ export class SimulationEngine {
     this.exerciseRunner.selectChoice(choiceId);
   }
 
-  private applyExerciseEffect(effect: InjectEffect): void {
-    switch (effect.type) {
-      case 'trigger_threat':
-        if (effect.scenarioId) this.triggerCyberThreat(effect.scenarioId);
-        break;
-      case 'resolve_threat':
-        if (effect.scenarioId) this.resolveCyberThreat(effect.scenarioId);
-        break;
-      case 'spawn_patients': {
-        const count = effect.patientCount ?? 1;
-        const severity = effect.patientSeverity ?? 'moderate';
+  private registerCommands(): void {
+    const knownScenarioIds = CYBER_SCENARIOS.map((s) => s.id);
+    const VALID_SEVERITIES = ['minor', 'moderate', 'severe'] as const;
+    const VALID_SPEEDS = [0, 1, 10, 60] as const;
+
+    const requireString = (params: Record<string, unknown> | undefined, key: string): string | null => {
+      if (!params || typeof params[key] !== 'string' || !params[key]) return `${key}: required string`;
+      return null;
+    };
+
+    this.commandRegistry.register('trigger_threat', {
+      description: 'Activate a cyber threat scenario',
+      validateParams: (params) => {
+        const err = requireString(params, 'scenarioId');
+        if (err) return err;
+        if (!knownScenarioIds.includes(params!.scenarioId as string)) {
+          return `scenarioId: unknown scenario '${params!.scenarioId}'`;
+        }
+        return null;
+      },
+      execute: (params) => this.triggerCyberThreat(params!.scenarioId as string),
+    });
+
+    this.commandRegistry.register('resolve_threat', {
+      description: 'Resolve an active cyber threat scenario',
+      validateParams: (params) => {
+        const err = requireString(params, 'scenarioId');
+        if (err) return err;
+        if (!knownScenarioIds.includes(params!.scenarioId as string)) {
+          return `scenarioId: unknown scenario '${params!.scenarioId}'`;
+        }
+        return null;
+      },
+      execute: (params) => this.resolveCyberThreat(params!.scenarioId as string),
+    });
+
+    this.commandRegistry.register('spawn_patients', {
+      description: 'Spawn patients into the simulation',
+      validateParams: (params) => {
+        if (params?.count !== undefined && (typeof params.count !== 'number' || params.count < 1)) {
+          return 'count: must be a positive number';
+        }
+        if (params?.severity !== undefined && !(VALID_SEVERITIES as readonly string[]).includes(params.severity as string)) {
+          return `severity: must be one of ${VALID_SEVERITIES.join(', ')}`;
+        }
+        return null;
+      },
+      execute: (params) => {
+        const count = (params?.count as number) ?? 1;
+        const severity = (params?.severity as string) ?? 'moderate';
         for (let i = 0; i < count; i++) {
           const complaint = pickComplaint();
           this.spawnPatient(complaint.name, severity as SeverityLevel);
         }
-        break;
-      }
-      case 'custom':
-        if (effect.customFn) effect.customFn();
-        break;
-    }
+      },
+    });
+
+    this.commandRegistry.register('disable_device', {
+      description: 'Transition a device to Broken state',
+      validateParams: (params) => requireString(params, 'deviceId'),
+      execute: (params) => {
+        const device = this.devices.get(params!.deviceId as string);
+        if (device) device.transition('Broken');
+      },
+    });
+
+    this.commandRegistry.register('repair_device', {
+      description: 'Transition a device to Idle state',
+      validateParams: (params) => requireString(params, 'deviceId'),
+      execute: (params) => {
+        const device = this.devices.get(params!.deviceId as string);
+        if (device) device.transition('Idle');
+      },
+    });
+
+    this.commandRegistry.register('compromise_device', {
+      description: 'Soft-compromise a device (isCompromised + alarmsSupressed)',
+      validateParams: (params) => requireString(params, 'deviceId'),
+      execute: (params) => {
+        const device = this.devices.get(params!.deviceId as string);
+        if (device) {
+          device.isCompromised = true;
+          device.alarmsSupressed = true;
+        }
+      },
+    });
+
+    this.commandRegistry.register('set_staff_state', {
+      description: 'Transition a staff member to a given state',
+      validateParams: (params) => {
+        const idErr = requireString(params, 'staffId');
+        if (idErr) return idErr;
+        return requireString(params, 'state');
+      },
+      execute: (params) => {
+        const entry = this.people.get(params!.staffId as string);
+        if (entry) entry.person.transition(params!.state as string);
+      },
+    });
+
+    this.commandRegistry.register('set_patient_state', {
+      description: 'Transition a patient to a given workflow state',
+      validateParams: (params) => {
+        const idErr = requireString(params, 'patientId');
+        if (idErr) return idErr;
+        return requireString(params, 'state');
+      },
+      execute: (params) => {
+        const patient = this.patients.get(params!.patientId as string);
+        if (patient) (patient as any).transition(params!.state as string);
+      },
+    });
+
+    this.commandRegistry.register('set_speed', {
+      description: 'Change simulation speed',
+      validateParams: (params) => {
+        if (!params || typeof params.speed !== 'number') return 'speed: required number';
+        if (!(VALID_SPEEDS as readonly number[]).includes(params.speed)) {
+          return `speed: must be one of ${VALID_SPEEDS.join(', ')}`;
+        }
+        return null;
+      },
+      execute: (params) => this.clock.setSpeed(params!.speed as TimeSpeed),
+    });
+
+    this.commandRegistry.register('show_message', {
+      description: 'Display a message in the exercise overlay',
+      validateParams: (params) => requireString(params, 'text'),
+      execute: (params) => this.eventBus.emit('exercise:message', { text: params!.text as string }),
+    });
   }
 }

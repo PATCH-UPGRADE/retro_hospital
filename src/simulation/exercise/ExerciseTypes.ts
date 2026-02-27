@@ -2,19 +2,18 @@
  * Type definitions for tabletop exercise mode.
  */
 
-export interface InjectEffect {
-  type: 'trigger_threat' | 'resolve_threat' | 'spawn_patients' | 'custom';
-  scenarioId?: string;
-  patientCount?: number;
-  patientSeverity?: 'minor' | 'moderate' | 'severe';
-  customFn?: () => void;
+export interface ExerciseCommand {
+  command: string;
+  params?: Record<string, unknown>;
 }
 
 export interface InjectChoice {
   id: string;
   label: string;
   description: string;
-  effects: InjectEffect[];
+  effects: ExerciseCommand[];
+  /** If set, overrides default next inject. string = go to inject ID, null = end exercise. */
+  nextInjectId?: string | null;
 }
 
 export interface ExerciseInject {
@@ -24,8 +23,10 @@ export interface ExerciseInject {
   narrative: string;
   trigger: { type: 'time'; atMinutes: number };
   choices: InjectChoice[];
-  autoEffects: InjectEffect[];
+  autoEffects: ExerciseCommand[];
   pauseOnTrigger: boolean;
+  /** Default next inject after this one. string = go to inject ID, null = end exercise, undefined = next by order. */
+  nextInjectId?: string | null;
 }
 
 export interface TabletopExercise {
@@ -42,4 +43,6 @@ export interface InjectHistoryEntry {
   injectId: string;
   triggeredAt: number;
   choiceId: string | null;
+  /** The resolved next inject ID (for AAR/debugging). undefined = next by order. */
+  nextInjectId?: string | null;
 }

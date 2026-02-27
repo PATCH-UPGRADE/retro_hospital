@@ -118,6 +118,13 @@ export class UIScene extends Phaser.Scene {
         new CyberWipeEffect(this, 'blue').play();
       });
 
+      // Exercise message command → show in overlay
+      sim.eventBus.on('exercise:message', (data: { text: string }) => {
+        if (!this.exerciseOverlay.isVisible()) {
+          this.exerciseOverlay.showMessage(data.text);
+        }
+      });
+
       // Show exercise summary report when exercise completes
       sim.eventBus.on('afteraction:exercise_report_ready', () => {
         const summary = sim.getLatestExerciseSummary();

@@ -1,7 +1,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { EventBus } from '../../src/simulation/EventBus';
 import { ExerciseRunner } from '../../src/simulation/exercise/ExerciseRunner';
-import { TabletopExercise, InjectEffect } from '../../src/simulation/exercise/ExerciseTypes';
+import { TabletopExercise, ExerciseCommand } from '../../src/simulation/exercise/ExerciseTypes';
 import { EXERCISES } from '../../src/simulation/exercise/ExerciseScenarios';
 import type { TimeSpeed } from '../../src/simulation/time/GameClock';
 
@@ -18,9 +18,9 @@ function makeExercise(overrides?: Partial<TabletopExercise>): TabletopExercise {
         title: 'First Inject',
         narrative: 'Something happens.',
         trigger: { type: 'time', atMinutes: 30 },
-        autoEffects: [{ type: 'trigger_threat', scenarioId: 'ransomware' }],
+        autoEffects: [{ command: 'trigger_threat', params: { scenarioId: 'ransomware' } }],
         choices: [
-          { id: 'c1', label: 'Option A', description: 'Do A', effects: [{ type: 'resolve_threat', scenarioId: 'ransomware' }] },
+          { id: 'c1', label: 'Option A', description: 'Do A', effects: [{ command: 'resolve_threat', params: { scenarioId: 'ransomware' } }] },
           { id: 'c2', label: 'Option B', description: 'Do B', effects: [] },
         ],
         pauseOnTrigger: true,
@@ -45,7 +45,7 @@ describe('ExerciseRunner', () => {
   let runner: ExerciseRunner;
   let currentSpeed: TimeSpeed;
   let elapsed: number;
-  let appliedEffects: InjectEffect[];
+  let appliedCommands: ExerciseCommand[];
   let emittedEvents: string[];
 
   beforeEach(() => {
@@ -53,14 +53,14 @@ describe('ExerciseRunner', () => {
     runner = new ExerciseRunner(eventBus);
     currentSpeed = 1;
     elapsed = 0;
-    appliedEffects = [];
+    appliedCommands = [];
     emittedEvents = [];
 
     runner.configure({
       setSpeed: (s) => { currentSpeed = s; },
       getSpeed: () => currentSpeed,
       getElapsed: () => elapsed,
-      applyEffect: (e) => { appliedEffects.push(e); },
+      applyCommand: (cmd) => { appliedCommands.push(cmd); },
     });
 
     eventBus.on('exercise:started', () => emittedEvents.push('started'));
@@ -117,10 +117,10 @@ describe('ExerciseRunner', () => {
     // Select choice that resolves threat
     runner.selectChoice('c1');
 
-    // Should have applied the choice's resolve_threat effect
-    const resolveEffects = appliedEffects.filter((e) => e.type === 'resolve_threat');
-    expect(resolveEffects).toHaveLength(1);
-    expect(resolveEffects[0].scenarioId).toBe('ransomware');
+    // Should have applied the choice's resolve_threat command
+    const resolveCommands = appliedCommands.filter((c) => c.command === 'resolve_threat');
+    expect(resolveCommands).toHaveLength(1);
+    expect(resolveCommands[0].params?.scenarioId).toBe('ransomware');
 
     // Speed restored
     expect(currentSpeed).toBe(10);
@@ -157,9 +157,9 @@ describe('ExerciseRunner', () => {
     runner.update();
 
     // Auto-effect should have been applied immediately on trigger
-    const triggerEffects = appliedEffects.filter((e) => e.type === 'trigger_threat');
-    expect(triggerEffects).toHaveLength(1);
-    expect(triggerEffects[0].scenarioId).toBe('ransomware');
+    const triggerCommands = appliedCommands.filter((c) => c.command === 'trigger_threat');
+    expect(triggerCommands).toHaveLength(1);
+    expect(triggerCommands[0].params?.scenarioId).toBe('ransomware');
   });
 
   it('trigger_threat applies with correct scenarioId', () => {
@@ -169,11 +169,11 @@ describe('ExerciseRunner', () => {
     elapsed = 30;
     runner.update();
 
-    const effect = appliedEffects.find((e) => e.type === 'trigger_threat');
-    expect(effect?.scenarioId).toBe('ransomware');
+    const cmd = appliedCommands.find((c) => c.command === 'trigger_threat');
+    expect(cmd?.params?.scenarioId).toBe('ransomware');
   });
 
-  it('spawn_patients effect is passed to applyEffect', () => {
+  it('spawn_patients command is passed to applyCommand', () => {
     const ex = makeExercise({
       injects: [{
         id: 'spawn-inject',
@@ -181,7 +181,7 @@ describe('ExerciseRunner', () => {
         title: 'Mass Casualty',
         narrative: 'Patients incoming.',
         trigger: { type: 'time', atMinutes: 10 },
-        autoEffects: [{ type: 'spawn_patients', patientCount: 5, patientSeverity: 'severe' }],
+        autoEffects: [{ command: 'spawn_patients', params: { count: 5, severity: 'severe' } }],
         choices: [],
         pauseOnTrigger: true,
       }],
@@ -191,10 +191,10 @@ describe('ExerciseRunner', () => {
     elapsed = 10;
     runner.update();
 
-    const spawnEffect = appliedEffects.find((e) => e.type === 'spawn_patients');
-    expect(spawnEffect).toBeDefined();
-    expect(spawnEffect!.patientCount).toBe(5);
-    expect(spawnEffect!.patientSeverity).toBe('severe');
+    const spawnCmd = appliedCommands.find((c) => c.command === 'spawn_patients');
+    expect(spawnCmd).toBeDefined();
+    expect(spawnCmd!.params?.count).toBe(5);
+    expect(spawnCmd!.params?.severity).toBe('severe');
   });
 
   it('exercise completes when all injects consumed', () => {
@@ -248,6 +248,179 @@ describe('ExerciseRunner', () => {
 
     runner.selectChoice('c2');
     expect(currentSpeed).toBe(10); // restored
+  });
+
+  describe('branching', () => {
+    function makeBranchingExercise(): TabletopExercise {
+      return {
+        id: 'branch-ex',
+        name: 'Branching Exercise',
+        description: 'Tests decision tree branching',
+        initialSpeed: 10,
+        injects: [
+          {
+            id: 'inj-a',
+            order: 1,
+            title: 'Fork Point',
+            narrative: 'Choose your path.',
+            trigger: { type: 'time', atMinutes: 10 },
+            autoEffects: [],
+            choices: [
+              { id: 'skip', label: 'Skip to C', description: 'Jump ahead', effects: [], nextInjectId: 'inj-c' },
+              { id: 'normal', label: 'Normal', description: 'Continue normally', effects: [] },
+            ],
+            pauseOnTrigger: true,
+            nextInjectId: 'inj-b',
+          },
+          {
+            id: 'inj-b',
+            order: 2,
+            title: 'Middle',
+            narrative: 'Middle inject.',
+            trigger: { type: 'time', atMinutes: 20 },
+            autoEffects: [],
+            choices: [],
+            pauseOnTrigger: true,
+          },
+          {
+            id: 'inj-c',
+            order: 3,
+            title: 'End',
+            narrative: 'Final inject.',
+            trigger: { type: 'time', atMinutes: 30 },
+            autoEffects: [],
+            choices: [],
+            pauseOnTrigger: true,
+          },
+        ],
+      };
+    }
+
+    it('choice.nextInjectId skips to non-sequential inject', () => {
+      const ex = makeBranchingExercise();
+      runner.start(ex);
+
+      elapsed = 10;
+      runner.update();
+      runner.selectChoice('skip'); // should jump to inj-c
+
+      // Now running, next inject should be inj-c
+      expect(runner.state).toBe('running');
+
+      elapsed = 30;
+      runner.update();
+      expect(runner.state).toBe('paused_for_inject');
+      expect(runner.currentInject?.id).toBe('inj-c');
+
+      runner.selectChoice(null);
+      expect(runner.state).toBe('completed');
+    });
+
+    it('choice.nextInjectId = null ends exercise', () => {
+      const ex: TabletopExercise = {
+        id: 'end-ex',
+        name: 'End Exercise',
+        description: 'Test null ends',
+        initialSpeed: 10,
+        injects: [
+          {
+            id: 'inj-1',
+            order: 1,
+            title: 'Only Inject',
+            narrative: 'Choose to end.',
+            trigger: { type: 'time', atMinutes: 5 },
+            autoEffects: [],
+            choices: [
+              { id: 'end-it', label: 'End', description: 'End now', effects: [], nextInjectId: null },
+            ],
+            pauseOnTrigger: true,
+          },
+          {
+            id: 'inj-2',
+            order: 2,
+            title: 'Should Not Reach',
+            narrative: 'Unreachable.',
+            trigger: { type: 'time', atMinutes: 60 },
+            autoEffects: [],
+            choices: [],
+            pauseOnTrigger: true,
+          },
+        ],
+      };
+      runner.start(ex);
+
+      elapsed = 5;
+      runner.update();
+      runner.selectChoice('end-it');
+
+      expect(runner.state).toBe('completed');
+      expect(runner.injectHistory).toHaveLength(1);
+    });
+
+    it('inject.nextInjectId used when choice has no override', () => {
+      const ex = makeBranchingExercise();
+      runner.start(ex);
+
+      elapsed = 10;
+      runner.update();
+      runner.selectChoice('normal'); // no nextInjectId on this choice → falls through to inject default inj-b
+
+      expect(runner.state).toBe('running');
+
+      elapsed = 20;
+      runner.update();
+      expect(runner.currentInject?.id).toBe('inj-b');
+    });
+
+    it('choice.nextInjectId overrides inject.nextInjectId', () => {
+      const ex = makeBranchingExercise();
+      runner.start(ex);
+
+      elapsed = 10;
+      runner.update();
+      // inj-a has nextInjectId: 'inj-b', but choice 'skip' has nextInjectId: 'inj-c'
+      runner.selectChoice('skip');
+
+      elapsed = 30;
+      runner.update();
+      expect(runner.currentInject?.id).toBe('inj-c');
+    });
+
+    it('progress reflects visited count', () => {
+      const ex = makeBranchingExercise();
+      runner.start(ex);
+
+      expect(runner.progress).toEqual({ current: 0, total: 3 });
+
+      elapsed = 10;
+      runner.update();
+      // After trigger, inj-a is visited
+      expect(runner.progress).toEqual({ current: 1, total: 3 });
+
+      runner.selectChoice('skip'); // skip inj-b → go to inj-c
+
+      elapsed = 30;
+      runner.update();
+      // inj-c visited (inj-b skipped)
+      expect(runner.progress).toEqual({ current: 2, total: 3 });
+
+      runner.selectChoice(null);
+      expect(runner.state).toBe('completed');
+      expect(runner.progress).toEqual({ current: 2, total: 3 });
+    });
+
+    it('history records resolved nextInjectId', () => {
+      const ex = makeBranchingExercise();
+      runner.start(ex);
+
+      elapsed = 10;
+      runner.update();
+      runner.selectChoice('skip');
+
+      const history = runner.injectHistory;
+      expect(history).toHaveLength(1);
+      expect(history[0].nextInjectId).toBe('inj-c');
+    });
   });
 
   it('pre-built exercises are valid structures', () => {
