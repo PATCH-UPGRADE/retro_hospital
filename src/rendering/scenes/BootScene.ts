@@ -401,7 +401,7 @@ export class BootScene extends Phaser.Scene {
     this.generatePersonTextures();
     this.generateDeviceTextures();
     this.generateCyberThreatTextures();
-    this.scene.start('HospitalScene');
+    this.scene.start('MainMenuScene');
   }
 
   private generateTileTextures(): void {
