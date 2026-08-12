@@ -1,3 +1,9 @@
 node_modules/
 dist/
 .claude/
+
+# asset-loop harness: run history/screenshots and scratch runtime state,
+# not meant to be committed - only the tooling itself is.
+tools/asset-loop/runs/
+tools/asset-loop/*.log
+public/asset-loop-runtime/
