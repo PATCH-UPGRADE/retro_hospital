@@ -3,6 +3,8 @@
  * and computes an impact score (0–100).
  */
 
+import type { InjectHistoryEntry } from '../exercise/ExerciseTypes';
+
 export interface AfterActionReport {
   scenarioId: string;
   scenarioName: string;
@@ -79,6 +81,9 @@ export interface ExerciseSummaryReport {
   /** Downtime fallback totals */
   fallbacksUsed: number;
   fallbackFailures: number;
+
+  /** Decision history - which injects fired and what choices were made */
+  decisionHistory: InjectHistoryEntry[];
 
   /** Computed impact score 0–100 */
   impactScore: number;

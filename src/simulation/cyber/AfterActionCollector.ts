@@ -9,6 +9,7 @@
 
 import { EventBus } from '../EventBus';
 import { AfterActionReport, ThreatSummary, ExerciseSummaryReport, computeImpactScore } from './AfterActionReport';
+import type { InjectHistoryEntry } from '../exercise/ExerciseTypes';
 
 interface ThreatSnapshot {
   scenarioId: string;
@@ -53,6 +54,7 @@ export class AfterActionCollector {
   private exerciseSnapshot: ExerciseSnapshot | null = null;
   private exerciseThreatSummaries: ThreatSummary[] = [];
   private _latestExerciseSummary: ExerciseSummaryReport | null = null;
+  private exerciseDecisionHistory: InjectHistoryEntry[] = [];
 
   constructor(eventBus: EventBus) {
     this.eventBus = eventBus;
@@ -64,6 +66,11 @@ export class AfterActionCollector {
     this.eventBus.on('patient:test_diverted', () => { this.testDivertedTotal++; });
     this.eventBus.on('downtime:fallback_used', () => { this.fallbacksUsedTotal++; });
     this.eventBus.on('downtime:fallback_failed', () => { this.fallbackFailuresTotal++; });
+    
+    // Subscribe to exercise completion events
+    this.eventBus.on('exercise:completed', (data: { exerciseId: string; history: InjectHistoryEntry[] }) => {
+      this.setExerciseDecisionHistory(data.history);
+    });
   }
 
   get exerciseMode(): boolean {
@@ -80,6 +87,7 @@ export class AfterActionCollector {
   beginExercise(exerciseId: string, exerciseName: string, startedAt: number): void {
     this._exerciseMode = true;
     this.exerciseThreatSummaries = [];
+    this.exerciseDecisionHistory = [];
     this.exerciseSnapshot = {
       exerciseId,
       exerciseName,
@@ -117,7 +125,6 @@ export class AfterActionCollector {
       lwbsDuringThreat: lwbs,
       medivacsDuringThreat: medivacs,
       divertedDuringThreat: diverted,
-      testDivertedDuringThreat: testDiverted,
       durationMinutes,
       devicesCompromised: totalDevicesCompromised,
     });
@@ -132,10 +139,10 @@ export class AfterActionCollector {
       lwbsDuringExercise: lwbs,
       medivacsDuringExercise: medivacs,
       divertedDuringExercise: diverted,
-      testDivertedDuringExercise: testDiverted,
       totalDevicesCompromised,
       fallbacksUsed,
       fallbackFailures,
+      decisionHistory: [...this.exerciseDecisionHistory],
       impactScore,
     };
 
@@ -143,6 +150,7 @@ export class AfterActionCollector {
     this._exerciseMode = false;
     this.exerciseSnapshot = null;
     this.exerciseThreatSummaries = [];
+    this.exerciseDecisionHistory = [];
     this._latestExerciseSummary = report;
 
     return report;
@@ -231,5 +239,13 @@ export class AfterActionCollector {
     }
 
     return null;
+  }
+
+  /**
+   * Set the decision history for the exercise.
+   * Called by SimulationEngine when an exercise is completed.
+   */
+  setExerciseDecisionHistory(history: InjectHistoryEntry[]): void {
+    this.exerciseDecisionHistory = [...history];
   }
 }

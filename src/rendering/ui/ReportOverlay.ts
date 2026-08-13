@@ -118,9 +118,10 @@ export class ReportOverlay {
   }
 
   showExerciseSummary(report: ExerciseSummaryReport): void {
-    // Dynamic card height: base + per-threat lines
+    // Dynamic card height: base + per-threat lines + per-decision lines
     const threatLineCount = report.threatSummaries.length;
-    const cardH = BASE_CARD_H + threatLineCount * 20;
+    const decisionLineCount = report.decisionHistory.length;
+    const cardH = BASE_CARD_H + threatLineCount * 20 + decisionLineCount * 20;
     const cardY = Math.max(10, (GAME_HEIGHT - cardH) / 2);
     this.layoutCard(cardH, cardY);
 
@@ -151,6 +152,15 @@ export class ReportOverlay {
       for (const t of report.threatSummaries) {
         const tDur = (t.durationMinutes / 60).toFixed(1);
         lines.push(`  ${t.scenarioName}: ${tDur}h, ${t.devicesCompromised} devices`);
+      }
+    }
+
+    if (decisionLineCount > 0) {
+      lines.push(``);
+      lines.push(`── Decisions ──`);
+      for (const decision of report.decisionHistory) {
+        const timeStr = (decision.triggeredAt / 60).toFixed(1); // Convert to hours if needed
+        lines.push(`  ${timeStr}h: Decision made`);
       }
     }
 
