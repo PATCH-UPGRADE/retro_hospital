@@ -7,3 +7,8 @@ dist/
 tools/asset-loop/runs/
 tools/asset-loop/*.log
 public/asset-loop-runtime/
+
+# gameplay-loop harness: run logs, not meant to be committed - the loop's
+# own commits (from accepted tasks) carry the actual code changes.
+tools/gameplay-loop/runs/
+tools/gameplay-loop/*.log
